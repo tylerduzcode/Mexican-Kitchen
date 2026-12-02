@@ -174,6 +174,26 @@ for _, a in ipairs(Config.Aprons) do
 	Config.ApronById[a.Id] = a
 end
 
+-- Hats (worn on the head; "None" takes it off)
+Config.Hats = {
+	{ Id = "None", Name = "Sin sombrero", Desc = "Just your own hair, mijo.", Color = Color3.fromRGB(200, 200, 200), Cost = 0, Level = 1 },
+	{ Id = "VivaMexico", Name = "Sombrero ¡Viva México!", Desc = "Straw sombrero in green, white and red. ¡Viva México!", Color = Color3.fromRGB(200, 40, 40), Cost = 150, Level = 2 },
+}
+Config.HatById = {}
+for _, h in ipairs(Config.Hats) do
+	Config.HatById[h.Id] = h
+end
+
+-- Jerseys (worn over the torso and upper arms; "None" takes it off)
+Config.Jerseys = {
+	{ Id = "None", Name = "Sin camiseta", Desc = "Your everyday clothes.", Color = Color3.fromRGB(200, 200, 200), Cost = 0, Level = 1 },
+	{ Id = "Verde", Name = "Camiseta Verde", Desc = "Green fútbol jersey with red trim and an Aztec sun-stone pattern. ¡Vamos!", Color = Color3.fromRGB(22, 104, 64), Cost = 200, Level = 3 },
+}
+Config.JerseyById = {}
+for _, j in ipairs(Config.Jerseys) do
+	Config.JerseyById[j.Id] = j
+end
+
 ----------------------------------------------------------------------
 -- Customers
 ----------------------------------------------------------------------

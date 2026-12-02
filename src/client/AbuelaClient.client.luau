@@ -675,6 +675,14 @@ local shopCoins = label({ Text = "💰 0", Font = TITLE, TextSize = 22, AnchorPo
 local shopClose = button({ Text = "X", TextSize = 20, BackgroundColor3 = T.dark, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12), Size = UDim2.fromOffset(38, 38), Parent = shop })
 local tabUp = button({ Text = "Mejoras", TextSize = 17, Position = UDim2.fromOffset(18, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
 local tabAp = button({ Text = "Mandiles", TextSize = 17, Position = UDim2.fromOffset(156, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
+local tabHat = button({ Text = "Sombreros", TextSize = 17, Position = UDim2.fromOffset(294, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
+local tabJer = button({ Text = "Camisetas", TextSize = 17, Position = UDim2.fromOffset(432, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
+-- wearable tabs: which shop list they show, the buy kind, and a fallback description
+local WEAR_TABS = {
+	Aprons = { Kind = "Apron", Desc = "A fresh new apron." },
+	Hats = { Kind = "Hat", Desc = "A new hat." },
+	Jerseys = { Kind = "Jersey", Desc = "A new jersey." },
+}
 local list = new("ScrollingFrame", {
 	Position = UDim2.fromOffset(16, 100), Size = UDim2.new(1, -32, 1, -116), BackgroundTransparency = 1, ScrollBarThickness = 8,
 	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, Parent = shop,
@@ -693,17 +701,20 @@ local function renderShop()
 	shopCoins.Text = "💰 " .. shopData.Coins
 	tabUp.BackgroundColor3 = shopTab == "Upgrades" and T.red or T.gray
 	tabAp.BackgroundColor3 = shopTab == "Aprons" and T.red or T.gray
-	local items = shopTab == "Upgrades" and shopData.Upgrades or shopData.Aprons
+	tabHat.BackgroundColor3 = shopTab == "Hats" and T.red or T.gray
+	tabJer.BackgroundColor3 = shopTab == "Jerseys" and T.red or T.gray
+	local wear = WEAR_TABS[shopTab]
+	local items = shopData[shopTab] or {}
 	for i, it in ipairs(items) do
 		local row = new("Frame", { Size = UDim2.new(1, -10, 0, 72), BackgroundColor3 = T.white, LayoutOrder = i, Parent = list }, { corner(12), stroke(T.sub, 1) })
 		local x = 12
-		if shopTab == "Aprons" then
+		if wear then
 			new("Frame", { Position = UDim2.fromOffset(12, 16), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = it.Color, Parent = row }, { corner(8), stroke(T.ink, 2) })
 			x = 64
 		end
 		label({ Text = it.Name, Font = TITLE, TextSize = 19, Position = UDim2.fromOffset(x, 8), Size = UDim2.new(1, -x - 150, 0, 24), TextXAlignment = LEFT, Parent = row })
 		label({
-			Text = it.Desc or (it.Cost == 0 and "Abuela's classic." or "A fresh new apron."), Font = BODY, TextSize = 13, TextColor3 = T.sub,
+			Text = it.Desc or (it.Cost == 0 and "Abuela's classic." or (wear and wear.Desc or "")), Font = BODY, TextSize = 13, TextColor3 = T.sub,
 			Position = UDim2.fromOffset(x, 33), Size = UDim2.new(1, -x - 150, 0, 34), TextXAlignment = LEFT, TextYAlignment = TOP, TextWrapped = true, Parent = row,
 		})
 		local text, color, kind
@@ -719,11 +730,11 @@ local function renderShop()
 			if it.Equipped then
 				text, color = "✓ Puesto", T.gray
 			elseif it.Owned then
-				text, color, kind = "Ponérmelo", T.teal, "Apron"
+				text, color, kind = it.Id == "None" and "Quitármelo" or "Ponérmelo", T.teal, wear.Kind
 			elseif shopData.Level < it.Level then
 				text, color = "🔒 Nivel " .. it.Level, T.gray
 			else
-				text, color, kind = "💰 " .. it.Cost, shopData.Coins >= it.Cost and T.green or T.red, "Apron"
+				text, color, kind = "💰 " .. it.Cost, shopData.Coins >= it.Cost and T.green or T.red, wear.Kind
 			end
 		end
 		local b = button({ Text = text, TextSize = 17, BackgroundColor3 = color, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(130, 42), Parent = row })
@@ -747,6 +758,14 @@ tabUp.Activated:Connect(function()
 end)
 tabAp.Activated:Connect(function()
 	shopTab = "Aprons"
+	renderShop()
+end)
+tabHat.Activated:Connect(function()
+	shopTab = "Hats"
+	renderShop()
+end)
+tabJer.Activated:Connect(function()
+	shopTab = "Jerseys"
 	renderShop()
 end)
 shopClose.Activated:Connect(function()

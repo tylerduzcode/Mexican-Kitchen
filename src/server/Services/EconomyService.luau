@@ -7,6 +7,12 @@ local E = {}
 local S
 local lastBuy = {}
 
+-- Wearables beyond aprons: hats and jerseys share one buy/equip flow.
+local WARDROBE = {
+	Hat = { List = "Hats", ById = "HatById", Owned = "hats", Field = "hat", Apply = "ApplyHat", OffText = "Hat off." },
+	Jersey = { List = "Jerseys", ById = "JerseyById", Owned = "jerseys", Field = "jersey", Apply = "ApplyJersey", OffText = "Jersey off." },
+}
+
 local function find(list, id)
 	for _, it in ipairs(list) do
 		if it.Id == id then
@@ -83,6 +89,17 @@ function E.GetShopData(player)
 		return nil
 	end
 	local ups, aprons = {}, {}
+	local function wardrobe(w)
+		local out = {}
+		for _, h in ipairs(Config[w.List]) do
+			table.insert(out, {
+				Id = h.Id, Name = h.Name, Desc = h.Desc, Color = h.Color, Cost = h.Cost, Level = h.Level,
+				Owned = data[w.Owned][h.Id] == true, Equipped = data[w.Field] == h.Id,
+			})
+		end
+		return out
+	end
+	local hats, jerseys = wardrobe(WARDROBE.Hat), wardrobe(WARDROBE.Jersey)
 	for _, u in ipairs(Config.Upgrades) do
 		table.insert(ups, { Id = u.Id, Name = u.Name, Desc = u.Desc, Cost = u.Cost, Level = u.Level, Owned = data.upgrades[u.Id] == true })
 	end
@@ -92,7 +109,7 @@ function E.GetShopData(player)
 			Owned = data.aprons[a.Id] == true, Equipped = data.apron == a.Id,
 		})
 	end
-	return { Coins = data.coins, Level = data.level, Upgrades = ups, Aprons = aprons }
+	return { Coins = data.coins, Level = data.level, Upgrades = ups, Aprons = aprons, Hats = hats, Jerseys = jerseys }
 end
 
 function E.Buy(player, kind, id)
@@ -141,6 +158,24 @@ function E.Buy(player, kind, id)
 		data.apron = id
 		S.RestaurantService.ApplyApron(player)
 		return true, "Now wearing: " .. a.Name
+	elseif WARDROBE[kind] then
+		local w = WARDROBE[kind]
+		local h = Config[w.ById][id]
+		if not h then
+			return false, "That item doesn't exist."
+		end
+		if not data[w.Owned][id] then
+			if data.level < (h.Level or 1) then
+				return false, "Reach level " .. h.Level .. " first."
+			end
+			if not S.ProgressionService.TrySpend(player, h.Cost) then
+				return false, "Not enough coins yet."
+			end
+			data[w.Owned][id] = true
+		end
+		data[w.Field] = id
+		S.RestaurantService[w.Apply](player)
+		return true, id == "None" and w.OffText or ("Now wearing: " .. h.Name)
 	end
 	return false, "That item doesn't exist."
 end

@@ -21,6 +21,10 @@ local DEFAULT = {
 	upgrades = {},
 	aprons = { Rojo = true },
 	apron = "Rojo",
+	hats = { None = true },
+	hat = "None",
+	jerseys = { None = true },
+	jersey = "None",
 	stats = { served = 0, cooked = 0 },
 }
 
