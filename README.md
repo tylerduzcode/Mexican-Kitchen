@@ -37,6 +37,17 @@ computes every reward and purchase.
 
 1. Open the place in Studio and run `tools/BuildWorld.luau` in the command bar (it rebuilds
    `Workspace.Plots` and `Workspace.City`, a Mexico City–inspired downtown).
-2. Sync the scripts with [Rojo](https://rojo.space) (`rojo serve`) or copy them in using the table above.
+2. Sync the scripts with Rojo (see below).
 3. For saving to work in Studio: **Game Settings → Security → Enable Studio Access to API Services**.
 4. Press Play.
+
+## Dev workflow (Rojo)
+
+The repo is the source of truth for every script. Studio holds only the world (`Workspace`).
+
+1. Install Rojo 7.7.1 (`rokit install`, using the pinned `rokit.toml`) and the Rojo Studio plugin (`rojo plugin install`).
+2. From the repo root, run `rojo serve` (it reads `default.project.json` and listens on port 34872).
+3. In Studio, open the Rojo plugin and click **Connect**.
+4. Edit `.luau` files in the repo. Changes appear in Studio within about a second. Don't edit
+   synced scripts in Studio, because Rojo overwrites them.
+5. Press Play to test, then commit and push from the repo. Use Ctrl+S in Studio only to save world changes.

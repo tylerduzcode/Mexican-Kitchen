@@ -1,5 +1,6 @@
 -- Abuela's Kitchen: shared tuning and content.
 -- Everything a designer might want to tweak lives here.
+-- Synced into Studio by Rojo: edit files in the repo, not in Studio.
 
 local Config = {}
 
