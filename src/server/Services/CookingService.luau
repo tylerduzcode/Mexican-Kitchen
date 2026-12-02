@@ -161,12 +161,98 @@ local function getTacoTemplate()
 	return tacoTemplate
 end
 
+local UP = CFrame.Angles(0, 0, math.rad(90)) -- cylinder axis X -> Y
+
+local function ellipsoid(parent, size, cf, color)
+	local part = propPart(parent, size, cf, color)
+	local mesh = Instance.new("SpecialMesh")
+	mesh.MeshType = Enum.MeshType.Sphere
+	mesh.Parent = part
+	return part
+end
+
+-- Horchata: a barrel-shaped glass jar of creamy horchata, ridged like a
+-- vitrolero, foamy on top, with two cinnamon sticks.
+local function buildHorchata(m, base)
+	local GLASS = Color3.fromRGB(236, 242, 246)
+	local CREAM = { Color3.fromRGB(232, 216, 182), Color3.fromRGB(220, 202, 166) }
+	local W, H = 1.1, 1.5
+	local function glass(part, t)
+		part.Material = Enum.Material.Glass
+		part.Transparency = t
+		return part
+	end
+	glass(ellipsoid(m, Vector3.new(W, H, W), base * CFrame.new(0, H / 2, 0), GLASS), 0.62)
+	-- liquid in ridged bands that follow the jar's curve
+	for i = 0, 4 do
+		local y = 0.12 + i * 0.19 + 0.095
+		local r = W / 2 * math.sqrt(math.max(1 - ((y - H / 2) / (H / 2)) ^ 2, 0)) * 0.9
+		propPart(m, Vector3.new(0.19, r * 2, r * 2), base * CFrame.new(0, y, 0) * UP, CREAM[i % 2 + 1], Enum.PartType.Cylinder)
+	end
+	local topY = 0.12 + 5 * 0.19
+	local rng = Random.new(11)
+	for i = 1, 9 do
+		local a = i / 9 * math.pi * 2
+		local rad = rng:NextNumber(0.05, 0.3)
+		propPart(m, Vector3.new(0.12, 0.12, 0.12), base * CFrame.new(math.cos(a) * rad, topY, math.sin(a) * rad),
+			Color3.fromRGB(250, 246, 234), Enum.PartType.Ball)
+	end
+	glass(propPart(m, Vector3.new(0.22, 0.62, 0.62), base * CFrame.new(0, H - 0.06, 0) * UP, GLASS, Enum.PartType.Cylinder), 0.55)
+	glass(propPart(m, Vector3.new(0.07, 0.72, 0.72), base * CFrame.new(0, H + 0.07, 0) * UP, Color3.fromRGB(250, 250, 252), Enum.PartType.Cylinder), 0.3)
+	for _, s in ipairs({ { -0.06, 8, 0.04 }, { 0.07, -6, -0.03 } }) do
+		local stick = propPart(m, Vector3.new(0.9, 0.09, 0.09),
+			base * CFrame.new(s[1], H - 0.02, s[3]) * CFrame.Angles(0, 0, math.rad(s[2])) * UP, Color3.fromRGB(96, 52, 28), Enum.PartType.Cylinder)
+		stick.Material = Enum.Material.Wood
+	end
+end
+
+-- Burrito: wrapped in crinkly foil with the top peeled back to show the
+-- tortilla and a bite's worth of colorful filling on the front.
+local function buildBurrito(m, base)
+	local FOIL = Color3.fromRGB(196, 198, 204)
+	local TORTILLA = Color3.fromRGB(226, 204, 170)
+	local function foil(part)
+		part.Material = Enum.Material.Metal
+		return part
+	end
+	foil(ellipsoid(m, Vector3.new(0.86, 0.6, 0.82), base * CFrame.new(0, 0.3, 0), FOIL))
+	foil(propPart(m, Vector3.new(0.88, 0.86, 0.86), base * CFrame.new(0, 0.73, 0) * UP, FOIL, Enum.PartType.Cylinder))
+	for i = 0, 5 do
+		local a = i / 6 * math.pi * 2
+		foil(propPart(m, Vector3.new(0.36, 0.24, 0.04),
+			base * CFrame.Angles(0, a, 0) * CFrame.new(0, 1.2, -0.42) * CFrame.Angles(math.rad(-25), 0, 0), FOIL))
+	end
+	ellipsoid(m, Vector3.new(0.78, 0.9, 0.74), base * CFrame.new(0, 1.3, 0), TORTILLA)
+	ellipsoid(m, Vector3.new(0.5, 0.3, 0.62), base * CFrame.new(0.14, 1.68, 0.02) * CFrame.Angles(0, 0, math.rad(-28)), TORTILLA)
+	-- the bite: dark filling with rice, beans, salsa and peppers
+	ellipsoid(m, Vector3.new(0.32, 0.44, 0.08), base * CFrame.new(0, 1.34, -0.33) * CFrame.Angles(math.rad(-8), 0, 0), Color3.fromRGB(78, 52, 34))
+	local BITS = {
+		Color3.fromRGB(70, 160, 60), Color3.fromRGB(210, 50, 40), Color3.fromRGB(240, 150, 40),
+		Color3.fromRGB(245, 235, 200), Color3.fromRGB(60, 120, 50), Color3.fromRGB(200, 70, 40),
+	}
+	local rng = Random.new(5)
+	for i = 1, 12 do
+		propPart(m, Vector3.new(0.06, 0.06, 0.06),
+			base * CFrame.new(rng:NextNumber(-0.11, 0.11), 1.34 + rng:NextNumber(-0.17, 0.17), -0.37)
+			* CFrame.Angles(rng:NextNumber(0, 1), rng:NextNumber(0, 1), 0), BITS[i % #BITS + 1])
+	end
+end
+
 local function dishModel(recipeId)
 	local m = Instance.new("Model")
 	m.Name = "HeldDish"
-	local up = CFrame.Angles(0, 0, math.rad(90))
+	local up = UP
 	local function p(size, cf, color, shape)
 		return propPart(m, size, cf, color, shape)
+	end
+	if recipeId == "Horchata" then
+		buildHorchata(m, CFrame.new(0, -0.35, 0))
+		m.WorldPivot = CFrame.new()
+		return m
+	elseif recipeId == "Burrito" then
+		buildBurrito(m, CFrame.new(0, -0.35, 0))
+		m.WorldPivot = CFrame.new()
+		return m
 	end
 	p(Vector3.new(0.12, 1.8, 1.8), up, Color3.fromRGB(245, 245, 240), Enum.PartType.Cylinder)
 	if recipeId == "Taco" then
