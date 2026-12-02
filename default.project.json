@@ -5,7 +5,8 @@
     "ReplicatedStorage": {
       "AbuelaShared": {
         "$className": "Folder",
-        "Config": { "$path": "src/shared/Config.luau" }
+        "Config": { "$path": "src/shared/Config.luau" },
+        "Cooking": { "$path": "src/shared/Cooking" }
       }
     },
     "ServerScriptService": {

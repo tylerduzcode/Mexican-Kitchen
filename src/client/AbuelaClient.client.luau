@@ -7,6 +7,9 @@ local RunService = game:GetService("RunService")
 
 local player = Players.LocalPlayer
 local Config = require(ReplicatedStorage:WaitForChild("AbuelaShared"):WaitForChild("Config"))
+local CookingShared = ReplicatedStorage.AbuelaShared:WaitForChild("Cooking")
+local Mastery = require(CookingShared:WaitForChild("Mastery"))
+local Quality = require(CookingShared:WaitForChild("Quality"))
 local Remotes = ReplicatedStorage:WaitForChild("AbuelaRemotes")
 local function remote(name)
 	return Remotes:WaitForChild(name)
@@ -304,14 +307,14 @@ remote("Dialogue").OnClientEvent:Connect(showDialogue)
 ----------------------------------------------------------------------
 -- Cooking station + minigames
 ----------------------------------------------------------------------
-local station = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.56), Size = UDim2.fromOffset(580, 330), BackgroundColor3 = T.cream, Visible = false, Parent = gui }, { corner(18), stroke(T.ink, 3) })
+local station = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.56), Size = UDim2.fromOffset(580, 370), BackgroundColor3 = T.cream, Visible = false, Parent = gui }, { corner(18), stroke(T.ink, 3) })
 addScale(station)
 local stTitle = label({ Text = "", Font = TITLE, TextSize = 26, Position = UDim2.fromOffset(18, 12), Size = UDim2.new(1, -80, 0, 30), TextXAlignment = LEFT, Parent = station })
 local stHint = label({ Text = "", Font = BODY, TextSize = 14, TextColor3 = T.sub, Position = UDim2.fromOffset(18, 44), Size = UDim2.new(1, -36, 0, 18), TextXAlignment = LEFT, TextWrapped = true, Parent = station })
 local stClose = button({ Text = "X", TextSize = 20, BackgroundColor3 = T.dark, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12), Size = UDim2.fromOffset(38, 38), Parent = station })
 local content = new("Frame", { Position = UDim2.fromOffset(18, 72), Size = UDim2.new(1, -36, 1, -88), BackgroundTransparency = 1, Parent = station })
 
-local cooking -- { Token, Data, Recipe, Scores, Picks, Cancelled, SpaceAction }
+local cooking -- { Token, Data, Recipe, Busy, Cancelled, SpaceAction }
 local spaceHeld = false
 local frozen
 
@@ -491,25 +494,34 @@ local function runPour(c, step)
 	result.Text = txt
 	result.TextColor3 = col
 	task.wait(0.8)
-	return alive(c) and score or nil
+	if not alive(c) then
+		return nil
+	end
+	return score, overflow
 end
 
-local function runPick(c, step, recipe)
+local function runPick(c, step)
 	clearContent()
 	setStep(step.Label, step.Hint)
 	local lines = {}
 	for _, o in ipairs(c.Data.Orders or {}) do
-		if o.Recipe == recipe.Id and #lines < 3 then
+		if o.Recipe == step.Recipe and #lines < 3 then
 			table.insert(lines, "• " .. o.Text)
 		end
 	end
 	local orderText
-	if c.Data.Challenge and c.Data.Challenge.Recipe == recipe.Id then
+	if c.Data.Challenge and c.Data.Challenge.Recipe == step.Recipe then
 		orderText = "⏱️ Abuela's test: " .. c.Data.Challenge.Rule
 	elseif #lines > 0 then
 		orderText = table.concat(lines, "\n")
-	elseif recipe.Practice then
-		orderText = "👵 Practice: " .. (Config.Lessons[1].Recipe == recipe.Id and Config.Lessons[1].RuleText or "make it the way Abuela showed you.")
+	elseif step.Practice then
+		local rule
+		for _, l in ipairs(Config.Lessons) do
+			if l.Recipe == step.Recipe then
+				rule = l.RuleText
+			end
+		end
+		orderText = "👵 Practice: " .. (rule or "make it the way Abuela showed you.")
 	else
 		orderText = "No open orders for this dish. Make it however you like!"
 	end
@@ -550,82 +562,305 @@ local function runPick(c, step, recipe)
 	return list
 end
 
-local startRecipe
+----------------------------------------------------------------------
+-- Picker: "Continuar aquí" (dishes you can keep cooking here), "En esta estación"
+-- (dishes sitting here: cooking, waiting, or needing another station) and "Empezar"
+-- (recipes that start here). The server decides every list and every action.
+----------------------------------------------------------------------
+local showPicker, handleResult
 
-local function showPicker(c, recipes)
-	clearContent()
-	setStep("¿Qué vas a preparar?", "Pick a recipe. Abuela teaches new dishes as you go.")
-	local row = new("Frame", { Size = UDim2.new(1, 0, 0, 170), BackgroundTransparency = 1, Parent = content }, {
-		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, Padding = UDim.new(0, 12) }),
+local function tapSize(logical)
+	-- at least ~46 real pixels tall, whatever the UI scale
+	return math.max(logical, math.ceil(46 / scaleFactor()))
+end
+
+local function columnsFor(width)
+	if width >= 420 then
+		return 4
+	elseif width >= 300 then
+		return 3
+	end
+	return 2
+end
+
+local function sendAction(c, action, arg)
+	if c.Busy then
+		return
+	end
+	c.Busy = true
+	local ok, res = pcall(function()
+		return remote("CookAction"):InvokeServer(c.Token, action, arg, c.Data.CookMode)
+	end)
+	c.Busy = false
+	if not alive(c) then
+		return
+	end
+	handleResult(c, ok and res or { ok = false, msg = "Couldn't reach the kitchen." })
+end
+
+local function card(grid, cellH, o)
+	local b = new("TextButton", {
+		Text = "", BackgroundColor3 = o.Enabled and T.white or Color3.fromRGB(225, 215, 205), AutoButtonColor = o.Enabled == true,
+		LayoutOrder = o.Order or 0, Parent = grid,
+	}, { corner(12), stroke(o.Highlight and T.green or T.ink, o.Highlight and 3 or 2) })
+	local iconH = math.floor(cellH * 0.38)
+	label({ Text = o.Icon, TextSize = math.min(40, iconH), Size = UDim2.new(1, 0, 0, iconH), Position = UDim2.fromOffset(0, 4), Parent = b })
+	label({ Text = o.Title, Font = TITLE, TextSize = 15, Position = UDim2.fromOffset(6, iconH + 4), Size = UDim2.new(1, -12, 0, 18), TextTruncate = Enum.TextTruncate.AtEnd, Parent = b })
+	label({
+		Text = o.Sub, Font = BOLD, TextSize = 11, TextColor3 = o.SubColor or (o.Enabled and T.green or T.sub),
+		Position = UDim2.fromOffset(6, iconH + 23), Size = UDim2.new(1, -12, 1, -(iconH + 25)), TextWrapped = true, TextYAlignment = TOP, Parent = b,
 	})
-	for _, r in ipairs(recipes) do
-		local b = new("TextButton", { Text = "", Size = UDim2.fromOffset(160, 166), BackgroundColor3 = r.Locked and Color3.fromRGB(225, 215, 205) or T.white, AutoButtonColor = not r.Locked, Parent = row }, { corner(14), stroke(T.ink, 2) })
-		label({ Text = r.Icon, TextSize = 56, Size = UDim2.new(1, 0, 0, 80), Position = UDim2.fromOffset(0, 8), Parent = b })
-		label({ Text = r.Name, Font = TITLE, TextSize = 18, Position = UDim2.fromOffset(6, 92), Size = UDim2.new(1, -12, 0, 24), TextWrapped = true, Parent = b })
-		local sub = r.Locked and (r.UnlockLevel and ("🔒 Nivel " .. r.UnlockLevel .. ": Abuela teaches it") or "🔒 Learn it from Abuela") or (r.Practice and "👵 Practice ▶" or "Cocinar ▶")
-		label({ Text = sub, Font = BOLD, TextSize = 13, TextColor3 = r.Locked and T.sub or T.green, Position = UDim2.fromOffset(6, 126), Size = UDim2.new(1, -12, 0, 30), TextWrapped = true, Parent = b })
-		if not r.Locked then
-			b.Activated:Connect(function()
-				startRecipe(c, r)
+	if o.Enabled and o.OnClick then
+		b.Activated:Connect(o.OnClick)
+	end
+	return b
+end
+
+-- A sheet over the picker with one big button per action.
+local function actionSheet(c, v, actions)
+	local sheet = new("Frame", { Size = UDim2.fromScale(1, 1), BackgroundColor3 = T.cream, ZIndex = 5, Parent = content }, { corner(12), stroke(T.ink, 2) })
+	label({ Text = v.Icon .. " " .. v.Name, Font = TITLE, TextSize = 22, Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -24, 0, 28), ZIndex = 5, Parent = sheet })
+	label({ Text = v.Status .. (v.Cook and ("  ·  👩‍🍳 " .. v.Cook) or ""), Font = BOLD, TextSize = 13, TextColor3 = T.sub, Position = UDim2.fromOffset(12, 38), Size = UDim2.new(1, -24, 0, 18), ZIndex = 5, Parent = sheet })
+	local row = new("Frame", { AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -10), Size = UDim2.new(1, -20, 0, tapSize(50)), BackgroundTransparency = 1, ZIndex = 5, Parent = sheet }, {
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, Padding = UDim.new(0, 10) }),
+	})
+	table.insert(actions, { Text = "Cancelar", Color = T.dark, Fn = function()
+		sheet:Destroy()
+	end })
+	for _, a in ipairs(actions) do
+		local b = button({ Text = a.Text, TextSize = 17, BackgroundColor3 = a.Color or T.green, Size = UDim2.new(1 / #actions, -10, 1, 0), ZIndex = 5, Parent = row })
+		b.Activated:Connect(a.Fn)
+	end
+end
+
+local function dishActions(c, v)
+	local actions = {}
+	if v.CanContinue then
+		table.insert(actions, { Text = "Continuar ▶", Fn = function()
+			sendAction(c, "continue", v.Id)
+		end })
+	end
+	if v.CanTake then
+		table.insert(actions, { Text = "Recoger ✋", Color = T.teal, Fn = function()
+			sendAction(c, "take", v.Id)
+		end })
+	end
+	if v.CanDiscard then
+		table.insert(actions, { Text = "Tirar 🗑️", Color = T.red, Fn = function()
+			sendAction(c, "discard", v.Id)
+		end })
+	end
+	return actions
+end
+
+showPicker = function(c)
+	local data = c.Data
+	clearContent()
+	setStep(("¿Qué vas a preparar? · %s"):format(data.StationName or ""), "Pick a recipe or a dish. Abuela teaches new dishes as you go.")
+	local chipH = tapSize(34)
+	-- cooking mode chips (mastery tiers + quick mode); unlocked per recipe
+	local chips = new("Frame", { Size = UDim2.new(1, 0, 0, chipH), BackgroundTransparency = 1, Parent = content }, {
+		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }),
+	})
+	for i, m in ipairs(Mastery.Modes) do
+		local any = false
+		for _, r in ipairs(data.Recipes) do
+			if not r.Locked and r.Mastery >= m.Needs then
+				any = true
+			end
+		end
+		local on = data.CookMode == m.Id
+		local chip = new("TextButton", {
+			Text = any and (m.Icon .. " " .. m.Name) or ("🔒 " .. m.Name .. " " .. m.Needs), Font = BOLD, TextSize = 12,
+			TextColor3 = on and T.white or (any and T.ink or T.sub), BackgroundColor3 = on and T.green or (any and T.white or Color3.fromRGB(232, 222, 210)),
+			AutoButtonColor = any, Size = UDim2.new(0.25, -5, 1, 0), LayoutOrder = i, Parent = chips,
+		}, { corner(10), stroke(on and T.green or T.sub, 1) })
+		if any then
+			chip.Activated:Connect(function()
+				data.CookMode = m.Id
+				remote("SetCookMode"):FireServer(m.Id)
+				showPicker(c)
 			end)
+		end
+	end
+	local scroll = new("ScrollingFrame", {
+		Position = UDim2.fromOffset(0, chipH + 8), Size = UDim2.new(1, 0, 1, -(chipH + 8)), BackgroundTransparency = 1, BorderSizePixel = 0,
+		ScrollBarThickness = 6, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Parent = content,
+	}, { new("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }) })
+	local cols = columnsFor(content.AbsoluteSize.X)
+	local cellH = tapSize(104)
+	local order = 0
+	local function section(title)
+		order += 1
+		label({ Text = title, Font = TITLE, TextSize = 16, Size = UDim2.new(1, -10, 0, 20), TextXAlignment = LEFT, LayoutOrder = order, Parent = scroll })
+		order += 1
+		return new("Frame", { Size = UDim2.new(1, -10, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = order, Parent = scroll }, {
+			new("UIGridLayout", { CellSize = UDim2.new(1 / cols, -8, 0, cellH), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }),
+		})
+	end
+	local function dishCard(grid, v)
+		local actions = dishActions(c, v)
+		local sub = ("%s\n%d/%d pasos"):format(v.Status, v.Progress, v.Total) .. (v.InHand and " · en tu mano" or "")
+		card(grid, cellH, {
+			Icon = v.Icon, Title = v.Name, Sub = sub, Enabled = #actions > 0, Highlight = v.CanContinue,
+			SubColor = v.Ruined and T.red or nil,
+			OnClick = function()
+				if #actions == 1 and not v.CanDiscard then
+					actions[1].Fn()
+				else
+					actionSheet(c, v, actions)
+				end
+			end,
+		})
+	end
+	if #data.Continue > 0 then
+		local g = section("▶ Continuar aquí")
+		for _, v in ipairs(data.Continue) do
+			dishCard(g, v)
+		end
+	end
+	if #data.Here > 0 then
+		local g = section("🍳 En esta estación")
+		for _, v in ipairs(data.Here) do
+			dishCard(g, v)
+		end
+	end
+	if #data.Recipes > 0 then
+		local g = section("📖 Empezar")
+		for i, r in ipairs(data.Recipes) do
+			local enabled = not r.Locked and not r.Blocked
+			local sub
+			if r.Locked then
+				local who = r.Mentor or "Abuela"
+				sub = r.UnlockLevel and ("🔒 Nivel " .. r.UnlockLevel .. ": " .. who .. " teaches it") or ("🔒 Learn it from " .. who)
+			elseif r.Blocked then
+				sub = "✋ Your hands are full"
+			elseif r.Practice then
+				sub = "👵 Practice ▶"
+			else
+				local fake = { mastery = { [r.Id] = r.Mastery } }
+				local mode = Mastery.Resolve(fake, r.Id, data.CookMode, data.Challenge ~= nil)
+				local _, nextNeeds = Mastery.Progress(fake, r.Id)
+				sub = ("Cocinar ▶\n%s %s · ⭐ %d%s"):format(mode.Icon, mode.Name, r.Mastery, nextNeeds and ("/" .. nextNeeds) or "")
+			end
+			card(g, cellH, {
+				Icon = r.Icon, Title = r.Name, Sub = sub, Enabled = enabled, Order = i,
+				OnClick = function()
+					sendAction(c, "start", r.Id)
+				end,
+			})
 		end
 	end
 end
 
-local function finishRecipe(c, r)
-	clearContent()
-	setStep(r.Icon .. " " .. r.Name, "Plating...")
-	local ok, res = pcall(function()
-		return remote("CookFinish"):InvokeServer(c.Token, r.Id, c.Scores, c.Picks)
+local function runStage(c, st)
+	task.spawn(function()
+		local input
+		if st.Minigame == "Timing" then
+			local s = runTiming(c, st)
+			if s == nil then
+				return
+			end
+			input = { Score = s }
+		elseif st.Minigame == "Pour" then
+			local s, overflow = runPour(c, st)
+			if s == nil then
+				return
+			end
+			input = { Score = s, Overflow = overflow }
+		elseif st.Minigame == "Pick" then
+			local picks = runPick(c, st)
+			if picks == nil then
+				return
+			end
+			input = { Picks = picks }
+		else
+			toast("This step needs a newer game version.", "warn")
+			closeStation(true)
+			return
+		end
+		local ok, res = pcall(function()
+			return remote("CookStage"):InvokeServer(c.Token, st.Dish, st.Index, input)
+		end)
+		if alive(c) then
+			handleResult(c, ok and res or { ok = false, msg = "Couldn't finish cooking." })
+		end
 	end)
-	if not alive(c) then
-		return
-	end
-	if ok and res and res.ok then
+end
+
+local function finishScreen(res)
+	clearContent()
+	if res.Ruined then
+		label({ Text = "💀 ¡Se arruinó!", Font = TITLE, TextSize = 34, TextColor3 = T.red, Size = UDim2.new(1, 0, 0, 60), Position = UDim2.fromOffset(0, 30), Parent = content })
+	else
 		local q = math.floor(res.Quality + 0.5)
 		local stars = q >= 90 and "⭐⭐⭐" or (q >= 70 and "⭐⭐" or "⭐")
 		label({ Text = ("Cocción %d%%  %s"):format(q, stars), Font = TITLE, TextSize = 34, Size = UDim2.new(1, 0, 0, 60), Position = UDim2.fromOffset(0, 30), Parent = content })
-		label({
-			Text = res.Challenge and "Abuela is watching... 👀" or "Now bring it to whoever ordered it!", Font = BOLD, TextSize = 16, TextColor3 = T.sub,
-			Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 100), Parent = content,
-		})
-		task.wait(1.1)
+	end
+	local m = res.Mistakes or {}
+	local notes = {}
+	for _, sev in ipairs({ "Severe", "Major", "Minor" }) do
+		if m[sev] then
+			table.insert(notes, ("%s ×%d"):format(Quality.Labels[sev], m[sev]))
+		end
+	end
+	local sub
+	if res.Challenge then
+		sub = "Abuela is watching... 👀"
+	elseif res.Ruined then
+		sub = "Toss it and make a new one."
+	elseif res.Parked then
+		sub = "Your hands were full, so it's waiting on the station."
 	else
-		toast((ok and res and res.msg) or "Couldn't finish cooking.", "warn")
+		sub = "Now bring it to whoever ordered it!"
+	end
+	if #notes > 0 then
+		sub = table.concat(notes, " · ") .. "\n" .. sub
+	end
+	label({ Text = sub, Font = BOLD, TextSize = 16, TextColor3 = T.sub, Size = UDim2.new(1, 0, 0, 44), Position = UDim2.fromOffset(0, 100), TextWrapped = true, Parent = content })
+end
+
+local function messageScreen(title, text)
+	clearContent()
+	setStep(title, "")
+	label({ Text = text, Font = TITLE, TextSize = 22, Size = UDim2.new(1, 0, 0, 70), Position = UDim2.fromOffset(0, 30), TextWrapped = true, Parent = content })
+end
+
+handleResult = function(c, res)
+	if not res or not res.ok then
+		toast((res and res.msg) or "Couldn't finish cooking.", "warn")
+		closeStation(false)
+		return
+	end
+	local nextStep = res.Next
+	if nextStep == "continue" then
+		c.Recipe = res.Stage.Recipe
+		runStage(c, res.Stage)
+		return
+	elseif nextStep == "refresh" then
+		c.Data = res.Picker
+		showPicker(c)
+		return
+	elseif nextStep == "done" then
+		setStep("¡Listo!", "")
+		finishScreen(res)
+		task.wait(1.1)
+	elseif nextStep == "background" then
+		messageScreen("🔥 " .. (res.Label or ""), ("Come back in %ds and pick it up on time!"):format(math.ceil(res.ReadyIn or 0)))
+		task.wait(1.4)
+	elseif nextStep == "move" then
+		messageScreen("➡️ " .. (res.Station or ""), ("Carry it to the %s: %s"):format(res.Station or "?", res.Label or ""))
+		task.wait(1.4)
+	elseif nextStep == "noroom" then
+		messageScreen("✋ " .. (res.Station or ""), ("No room on the %s for %s. Hold it and try again when a spot frees up."):format(res.Station or "station", res.Label or "the next step"))
+		task.wait(1.6)
+	elseif nextStep == "parked" then
+		messageScreen("➡️ " .. (res.Station or ""), ("It's waiting here. Next: %s at the %s"):format(res.Label or "", res.Station or "?"))
+		task.wait(1.4)
 	end
 	if alive(c) then
 		closeStation(false)
 	end
-end
-
-startRecipe = function(c, r)
-	if c.Recipe then
-		return
-	end
-	c.Recipe = r
-	c.Scores = {}
-	c.Picks = {}
-	task.spawn(function()
-		for _, step in ipairs(r.Steps) do
-			if not alive(c) then
-				return
-			end
-			if step.Kind == "Timing" or step.Kind == "Pour" then
-				local s = (step.Kind == "Timing" and runTiming or runPour)(c, step)
-				if s == nil then
-					return
-				end
-				table.insert(c.Scores, s)
-			elseif step.Kind == "Pick" then
-				local picks = runPick(c, step, r)
-				if picks == nil then
-					return
-				end
-				c.Picks = picks
-			end
-		end
-		finishRecipe(c, r)
-	end)
 end
 
 remote("OpenStation").OnClientEvent:Connect(function(data)
@@ -639,14 +874,14 @@ remote("OpenStation").OnClientEvent:Connect(function(data)
 	station.Visible = true
 	local available = {}
 	for _, r in ipairs(data.Recipes) do
-		if not r.Locked then
+		if not r.Locked and not r.Blocked then
 			table.insert(available, r)
 		end
 	end
-	if #available == 1 then
-		startRecipe(c, available[1])
+	if #data.Continue == 0 and #data.Here == 0 and #available == 1 then
+		sendAction(c, "start", available[1].Id)
 	else
-		showPicker(c, data.Recipes)
+		showPicker(c)
 	end
 end)
 

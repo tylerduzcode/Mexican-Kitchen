@@ -1,6 +1,8 @@
 -- CustomerService: customers arrive, order, wait (patience) and pay when served.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Config = require(ReplicatedStorage:WaitForChild("AbuelaShared"):WaitForChild("Config"))
+local Shared = ReplicatedStorage:WaitForChild("AbuelaShared")
+local Config = require(Shared:WaitForChild("Config"))
+local Quality = require(Shared:WaitForChild("Cooking"):WaitForChild("Quality"))
 
 local CS = {}
 local S
@@ -19,64 +21,81 @@ end
 local function itemText(item)
 	local r = Config.Recipes[item.Recipe]
 	local s = r.Icon .. " " .. r.Name
-	if #item.PickList > 0 then
-		local names = {}
-		for _, k in ipairs(item.PickList) do
-			table.insert(names, Config.Toppings[k].Name)
-		end
+	local names = {}
+	for _, k in ipairs(item.PickList) do
+		table.insert(names, Config.Toppings[k].Name)
+	end
+	for _, k in ipairs(item.Removed) do
+		table.insert(names, "sin " .. Config.Toppings[k].Name:lower())
+	end
+	if #names > 0 then
 		s ..= " (" .. table.concat(names, ", ") .. ")"
 	end
 	return s
 end
 
-local function makeItem(recipeId, american)
-	local list = {}
-	if recipeId == "Taco" then
-		if american then
-			list = { "Lettuce", "Cheddar", "SourCream" }
-		else
-			list = { "Onion", "Cilantro", rng:NextNumber() < 0.5 and "SalsaRoja" or "SalsaVerde" }
-			if rng:NextNumber() < 0.5 then
-				table.insert(list, "Lime")
-			end
+-- One ordered item, built from the recipe's Order rules (Recipes.luau). The customer
+-- decides the variant and any "sin ..." requests; the recipe only says what's possible.
+local function makeItem(recipeId, variantName)
+	local o = Config.Recipes[recipeId].Order
+	local v = o.Variants[variantName or ""] or o.Variants[o.Default]
+	local list, set = {}, {}
+	local function add(k)
+		if not set[k] then
+			set[k] = true
+			table.insert(list, k)
 		end
-	elseif recipeId == "Quesadilla" then
-		local f = pick({ "Queso", "Hongos", "Flor", "Chicharron" })
-		list = { f }
-		if f ~= "Queso" and rng:NextNumber() < 0.5 then
-			table.insert(list, "Queso")
+	end
+	for _, k in ipairs(v.Base or {}) do
+		add(k)
+	end
+	for _, group in ipairs(v.Choice or {}) do
+		add(pick(group))
+	end
+	for _, opt in ipairs(v.Optional or {}) do
+		if not set[opt[1]] and rng:NextNumber() < opt[2] then
+			add(opt[1])
 		end
-	elseif recipeId == "Pozole" then
-		list = { "Lettuce", "Rabano" }
-		for _, extra in ipairs({ { "Onion", 0.6 }, { "Oregano", 0.5 }, { "Lime", 0.5 }, { "ChilePiquin", 0.3 }, { "Tostada", 0.3 } }) do
-			if rng:NextNumber() < extra[2] then
-				table.insert(list, extra[1])
+	end
+	local removed = {}
+	if Config.CustomerRemoveChance > 0 then
+		for _, k in ipairs(v.Removable or {}) do
+			if set[k] and rng:NextNumber() < Config.CustomerRemoveChance then
+				set[k] = nil
+				table.remove(list, table.find(list, k))
+				table.insert(removed, k)
 			end
 		end
 	end
-	local set = {}
-	for _, k in ipairs(list) do
-		set[k] = true
-	end
-	return { Recipe = recipeId, PickList = list, Picks = set, Done = false }
+	return { Recipe = recipeId, PickList = list, Picks = set, Removed = removed, Done = false }
 end
 
 local function generateOrder(data, ctype, american)
-	local mains = {}
-	for _, id in ipairs({ "Taco", "Quesadilla", "Pozole" }) do
+	local mains, drinks, texMex = {}, {}, {}
+	for _, id in ipairs(Config.RecipeOrder) do
+		local r = Config.Recipes[id]
+		if r.Order.Variants.TexMex then
+			table.insert(texMex, id) -- visiting Americans order the Tex-Mex version
+		end
 		if data.recipes[id] then
-			table.insert(mains, id)
+			table.insert(r.Station == "Drinks" and drinks or mains, id)
 		end
 	end
 	if #mains == 0 then
 		mains = { "Taco" }
 	end
-	local items = { makeItem(american and "Taco" or pick(mains), american) }
+	local function main()
+		if american and #texMex > 0 then
+			return makeItem(pick(texMex), "TexMex")
+		end
+		return makeItem(pick(mains))
+	end
+	local items = { main() }
 	if ctype ~= "Critic" and rng:NextNumber() < 0.45 then
-		if data.recipes.Horchata and rng:NextNumber() < 0.65 then
-			table.insert(items, makeItem("Horchata"))
+		if #drinks > 0 and rng:NextNumber() < 0.65 then
+			table.insert(items, makeItem(pick(drinks)))
 		else
-			table.insert(items, makeItem(american and "Taco" or pick(mains), american))
+			table.insert(items, main())
 		end
 	end
 	return items
@@ -311,22 +330,6 @@ function CS.SpawnCustomer(plot, opts)
 	return c
 end
 
-local function scorePicks(item, picks)
-	local total = #item.PickList
-	if total == 0 then
-		return 100
-	end
-	local correct, wrong = 0, 0
-	for k in pairs(picks) do
-		if item.Picks[k] then
-			correct += 1
-		else
-			wrong += 1
-		end
-	end
-	return math.clamp(100 * correct / total - 25 * wrong, 0, 100)
-end
-
 function CS.Serve(player, c)
 	if c.Left or not c.Arrived or c.Satisfied then
 		return
@@ -341,10 +344,22 @@ function CS.Serve(player, c)
 		S.Net.Notify(player, "Your hands are empty! Cook something first. 🍳", "warn")
 		return
 	end
+	if dish.Kitchen ~= plot then
+		S.Net.Notify(player, "That dish belongs to another kitchen. Serve it there!", "warn")
+		return
+	end
+	if not dish.Done then
+		S.Net.Notify(player, "That dish isn't finished yet! Take it to the next station.", "warn")
+		return
+	end
+	if dish.Ruined then
+		S.Net.Notify(player, "That one's ruined, mijo. Toss it and make a new one. 🗑️", "warn")
+		return
+	end
 	local bestIdx, bestScore = nil, -1
 	for i, it in ipairs(c.Items) do
 		if not it.Done and it.Recipe == dish.Recipe then
-			local sc = scorePicks(it, dish.Picks)
+			local sc = Quality.PickScore(it, dish.Picks)
 			if sc > bestScore then
 				bestIdx, bestScore = i, sc
 			end
@@ -358,9 +373,9 @@ function CS.Serve(player, c)
 	S.CookingService.TakeHand(player)
 	local item = c.Items[bestIdx]
 	item.Done = true
-	local quality = (#item.PickList > 0) and (dish.Timing * 0.5 + bestScore * 0.5) or dish.Timing
+	local quality = Quality.ServedQuality(dish.Quality, item, bestScore)
 	local patFrac = math.clamp(c.Patience / c.MaxPatience, 0, 1)
-	S.EconomyService.Reward(player, plot, item.Recipe, quality, patFrac, c.Type)
+	S.EconomyService.Reward(player, plot, item.Recipe, quality, patFrac, c.Type, dish.RewardMult)
 	local pdata = S.DataService.Get(player)
 	if pdata then
 		pdata.stats.served += 1

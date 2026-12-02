@@ -1,16 +1,37 @@
--- CookingService: stations, cooking sessions and the dish you're holding.
--- The client plays the minigames; the server owns the session, validates timing,
--- clamps scores and decides what ends up in your hands.
-local HttpService = game:GetService("HttpService")
+-- CookingService: stations, dishes and the cooking framework.
+--
+-- The server owns every dish. A dish is created when a recipe is started (ingredients
+-- are consumed then), moves stage by stage (Recipe.Stages), and is always somewhere:
+-- being worked at a station, in a station slot, or in a player's hand. The client only
+-- plays minigames and sends inputs; the server checks each stage, scores it, decides
+-- where the dish goes next, and computes quality (Cooking/Quality.luau).
+--
+-- Permissions: food belongs to the kitchen (dish.Kitchen). Only the kitchen's owner and
+-- crew can touch it, and of those only the owner or the cook who started a dish can
+-- continue, pick up or toss it. Dishes can't be served at another kitchen.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Config = require(ReplicatedStorage:WaitForChild("AbuelaShared"):WaitForChild("Config"))
+local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
+local Shared = ReplicatedStorage:WaitForChild("AbuelaShared")
+local Config = require(Shared:WaitForChild("Config"))
+local Cooking = Shared:WaitForChild("Cooking")
+local Kitchen = require(Cooking:WaitForChild("Stations"))
+local Quality = require(Cooking:WaitForChild("Quality"))
+local Mastery = require(Cooking:WaitForChild("Mastery"))
+local Validate = require(Cooking:WaitForChild("Validate"))
+local Pantry = require(Cooking:WaitForChild("Pantry"))
+local DishModels = require(script.Parent:WaitForChild("DishModels"))
+local PantryService = require(script.Parent:WaitForChild("PantryService"))
 
 local CS = {}
 local S
-local sessions = {} -- player -> session
+local sessions = {} -- player -> { Token, Station, Plot, Type, Start, LastActive, Dish? }
 local hands = {} -- player -> dish
-local busy = {} -- station -> player
-local stations = {} -- station part -> { Plot, Type }
+local busy = {} -- station part -> player using it
+local stations = {} -- station part -> { Plot, Type, Slots = { [i] = dish | false }, Visuals = {} }
+local dishes = {} -- dish id -> dish
+local nextDishId = 0
+local SESSION_IDLE = 120
 
 local function isStationUnlocked(st)
 	local a = st
@@ -28,384 +49,449 @@ function CS.RecipeAccess(ownerData, recipeId)
 	if ownerData.recipes[recipeId] then
 		return true, false
 	end
-	local lesson = Config.Lessons[ownerData.tutorial]
+	local lesson = Config.LessonById[ownerData.lesson]
 	if lesson and lesson.Recipe == recipeId then
 		return true, ownerData.lessonPhase == "practice"
 	end
 	return false, false
 end
 
-local function computeSteps(recipeId, ownerData, practice)
-	local r = Config.Recipes[recipeId]
-	local out, auto = {}, 0
-	for _, st in ipairs(r.Steps) do
-		local s = table.clone(st)
-		if s.Kind == "Timing" and ownerData.upgrades.BetterGrill then
-			s.Width *= 1.4
-			s.Speed *= 0.85
-		end
-		if s.Kind == "Pour" and ownerData.upgrades.Vitrolero then
-			s.Width *= 1.6
-			s.Rate *= 1.3
-		end
-		if practice and s.Width then
-			s.Width *= Config.PracticeWidthBonus
-		end
-		if s.Id == "Tortilla" and ownerData.upgrades.TortillaPress then
-			auto += 1
-		else
-			table.insert(out, s)
-		end
-	end
-	return out, auto
+----------------------------------------------------------------------
+-- Dish helpers
+----------------------------------------------------------------------
+local function recipeOf(dish)
+	return Config.Recipes[dish.Recipe]
 end
 
-local function propPart(parent, size, cf, color, shape)
-	local part = Instance.new("Part")
-	part.Size = size
-	part.CFrame = cf
-	part.Color = color
-	part.Material = Enum.Material.SmoothPlastic
-	part.CanCollide = false
-	part.CanQuery = false
-	part.CanTouch = false
-	part.Massless = true
-	part.Anchored = false
-	if shape then
-		part.Shape = shape
-	end
-	part.Parent = parent
-	return part
+local function stageOf(dish)
+	return recipeOf(dish).Stages[dish.Stage]
 end
 
--- Hard-shell taco de asada: a golden folded shell (two half-disc walls leaning
--- apart over a rounded fold) stuffed with carne asada, cilantro and onion that
--- poke out over the rim. Built once around the origin (fold on the X axis,
--- opening up) and cloned for every held dish.
-local TACO_R, TACO_LEAN = 0.78, math.rad(20)
-local SHELL = Color3.fromRGB(240, 186, 64)
-local tacoTemplate
-
-local function tacoRimHeight(x)
-	return math.sqrt(math.max(TACO_R * TACO_R - x * x, 0)) * math.cos(TACO_LEAN)
+local function minigameOf(stage)
+	return stage.Minigame or (Kitchen.Methods[stage.Method] and Kitchen.Methods[stage.Method].Minigame)
 end
 
-local function buildTacoTemplate()
-	local m = Instance.new("Model")
-	local T = 0.08
-	local wallSize = Vector3.new(T, TACO_R * 2, TACO_R * 2)
-	local face = CFrame.Angles(0, math.rad(90), 0) -- cylinder axis -> Z, disc in XY plane
-	local ok, shell = pcall(function()
-		local holder = Instance.new("Folder")
-		holder.Parent = workspace
-		local a = propPart(holder, wallSize, CFrame.Angles(TACO_LEAN, 0, 0) * CFrame.new(0, 0, -T / 2) * face, SHELL, Enum.PartType.Cylinder)
-		local b = propPart(holder, wallSize, CFrame.Angles(-TACO_LEAN, 0, 0) * CFrame.new(0, 0, T / 2) * face, SHELL, Enum.PartType.Cylinder)
-		local fold = propPart(holder, Vector3.new(TACO_R * 1.9, 0.2, 0.2), CFrame.new(0, 0.07, 0), SHELL, Enum.PartType.Cylinder)
-		local cutter = propPart(holder, Vector3.new(4, 2, 4), CFrame.new(0, -1 - 0.03, 0), SHELL)
-		a.Anchored, b.Anchored, fold.Anchored, cutter.Anchored = true, true, true, true
-		local u = a:UnionAsync({ b, fold })
-		u.Parent = holder
-		local s = u:SubtractAsync({ cutter })
-		s.UsePartColor = true
-		s.Color = SHELL
-		s.Material = Enum.Material.SmoothPlastic
-		s.CanCollide, s.CanQuery, s.CanTouch, s.Massless, s.Anchored = false, false, false, true, false
-		s.Parent = m
-		holder:Destroy()
-		return s
-	end)
-	if not ok or not shell then
-		-- No CSG available: stack thin slices into the same half-disc walls.
-		for i = -6, 6 do
-			local x = i / 6 * (TACO_R - 0.06)
-			local h = tacoRimHeight(x)
-			for _, sgn in ipairs({ -1, 1 }) do
-				propPart(m, Vector3.new(TACO_R / 6 + 0.02, h, T),
-					CFrame.Angles(sgn * TACO_LEAN, 0, 0) * CFrame.new(x, h / 2, sgn * T / 2), SHELL)
-			end
-		end
-	end
-
-	local MEAT = { Color3.fromRGB(110, 58, 30), Color3.fromRGB(132, 74, 40), Color3.fromRGB(92, 48, 26) }
-	local CILANTRO = { Color3.fromRGB(58, 150, 52), Color3.fromRGB(82, 172, 64) }
-	local ONION = Color3.fromRGB(248, 246, 236)
-	-- packed carne underneath so the shell never looks hollow
-	propPart(m, Vector3.new(0.9, 0.26, 0.26), CFrame.new(0, 0.53, 0), MEAT[3], Enum.PartType.Cylinder)
-	local rng = Random.new(7)
-	for i = 0, 8 do
-		local x = -0.44 + i * 0.11
-		local y = tacoRimHeight(x) - 0.02 + rng:NextNumber(-0.04, 0.05)
-		local s = rng:NextNumber(0.2, 0.27)
-		propPart(m, Vector3.new(s, s * 0.85, s), CFrame.new(x, y, rng:NextNumber(-0.06, 0.06))
-			* CFrame.Angles(rng:NextNumber(-0.6, 0.6), rng:NextNumber(0, 3), rng:NextNumber(-0.6, 0.6)), MEAT[i % 3 + 1])
-	end
-	for i = 0, 10 do
-		local x = -0.55 + i * 0.11
-		local y = tacoRimHeight(x) + 0.1 + rng:NextNumber(-0.03, 0.04)
-		propPart(m, Vector3.new(0.2, 0.04, 0.13), CFrame.new(x, y, rng:NextNumber(-0.12, 0.12))
-			* CFrame.Angles(rng:NextNumber(-0.7, 0.7), rng:NextNumber(0, 3), rng:NextNumber(-0.7, 0.7)), CILANTRO[i % 2 + 1])
-	end
-	for i = 0, 6 do
-		local x = -0.45 + i * 0.15
-		local y = tacoRimHeight(x) + 0.08 + rng:NextNumber(-0.02, 0.03)
-		propPart(m, Vector3.new(0.09, 0.09, 0.09), CFrame.new(x, y, rng:NextNumber(-0.1, 0.1))
-			* CFrame.Angles(rng:NextNumber(0, 1), rng:NextNumber(0, 1), 0), ONION)
-	end
-	return m
+local function isInteractive(stage)
+	return stage.Kind == "Skill" or stage.Kind == "Order"
 end
 
-local function getTacoTemplate()
-	if not tacoTemplate then
-		tacoTemplate = buildTacoTemplate()
-	end
-	return tacoTemplate
+local function ownerDataOf(dish)
+	return dish.Kitchen.Owner and S.DataService.Get(dish.Kitchen.Owner)
 end
 
-local UP = CFrame.Angles(0, 0, math.rad(90)) -- cylinder axis X -> Y
-
-local function ellipsoid(parent, size, cf, color)
-	local part = propPart(parent, size, cf, color)
-	local mesh = Instance.new("SpecialMesh")
-	mesh.MeshType = Enum.MeshType.Sphere
-	mesh.Parent = part
-	return part
+-- Owner or the dish's own cook, and still allowed to work in that kitchen.
+local function canHandle(player, dish)
+	local plot = dish.Kitchen
+	return S.RestaurantService.CanWork(player, plot) and (player == plot.Owner or player == dish.Cook)
 end
-
--- Horchata: a barrel-shaped glass jar of creamy horchata, ridged like a
--- vitrolero, foamy on top, with two cinnamon sticks.
-local function buildHorchata(m, base)
-	local GLASS = Color3.fromRGB(236, 242, 246)
-	local CREAM = { Color3.fromRGB(232, 216, 182), Color3.fromRGB(220, 202, 166) }
-	local W, H = 1.1, 1.5
-	local function glass(part, t)
-		part.Material = Enum.Material.Glass
-		part.Transparency = t
-		return part
-	end
-	glass(ellipsoid(m, Vector3.new(W, H, W), base * CFrame.new(0, H / 2, 0), GLASS), 0.62)
-	-- liquid in ridged bands that follow the jar's curve
-	for i = 0, 4 do
-		local y = 0.12 + i * 0.19 + 0.095
-		local r = W / 2 * math.sqrt(math.max(1 - ((y - H / 2) / (H / 2)) ^ 2, 0)) * 0.9
-		propPart(m, Vector3.new(0.19, r * 2, r * 2), base * CFrame.new(0, y, 0) * UP, CREAM[i % 2 + 1], Enum.PartType.Cylinder)
-	end
-	local topY = 0.12 + 5 * 0.19
-	local rng = Random.new(11)
-	for i = 1, 9 do
-		local a = i / 9 * math.pi * 2
-		local rad = rng:NextNumber(0.05, 0.3)
-		propPart(m, Vector3.new(0.12, 0.12, 0.12), base * CFrame.new(math.cos(a) * rad, topY, math.sin(a) * rad),
-			Color3.fromRGB(250, 246, 234), Enum.PartType.Ball)
-	end
-	glass(propPart(m, Vector3.new(0.22, 0.62, 0.62), base * CFrame.new(0, H - 0.06, 0) * UP, GLASS, Enum.PartType.Cylinder), 0.55)
-	glass(propPart(m, Vector3.new(0.07, 0.72, 0.72), base * CFrame.new(0, H + 0.07, 0) * UP, Color3.fromRGB(250, 250, 252), Enum.PartType.Cylinder), 0.3)
-	for _, s in ipairs({ { -0.06, 8, 0.04 }, { 0.07, -6, -0.03 } }) do
-		local stick = propPart(m, Vector3.new(0.9, 0.09, 0.09),
-			base * CFrame.new(s[1], H - 0.02, s[3]) * CFrame.Angles(0, 0, math.rad(s[2])) * UP, Color3.fromRGB(96, 52, 28), Enum.PartType.Cylinder)
-		stick.Material = Enum.Material.Wood
-	end
-end
-
--- Burrito: wrapped in crinkly foil with the top peeled back to show the
--- tortilla and a bite's worth of colorful filling on the front.
-local function buildBurrito(m, base)
-	local FOIL = Color3.fromRGB(196, 198, 204)
-	local TORTILLA = Color3.fromRGB(226, 204, 170)
-	local function foil(part)
-		part.Material = Enum.Material.Metal
-		return part
-	end
-	foil(ellipsoid(m, Vector3.new(0.86, 0.6, 0.82), base * CFrame.new(0, 0.3, 0), FOIL))
-	foil(propPart(m, Vector3.new(0.88, 0.86, 0.86), base * CFrame.new(0, 0.73, 0) * UP, FOIL, Enum.PartType.Cylinder))
-	for i = 0, 5 do
-		local a = i / 6 * math.pi * 2
-		foil(propPart(m, Vector3.new(0.36, 0.24, 0.04),
-			base * CFrame.Angles(0, a, 0) * CFrame.new(0, 1.2, -0.42) * CFrame.Angles(math.rad(-25), 0, 0), FOIL))
-	end
-	ellipsoid(m, Vector3.new(0.78, 0.9, 0.74), base * CFrame.new(0, 1.3, 0), TORTILLA)
-	ellipsoid(m, Vector3.new(0.5, 0.3, 0.62), base * CFrame.new(0.14, 1.68, 0.02) * CFrame.Angles(0, 0, math.rad(-28)), TORTILLA)
-	-- the bite: dark filling with rice, beans, salsa and peppers
-	ellipsoid(m, Vector3.new(0.32, 0.44, 0.08), base * CFrame.new(0, 1.34, -0.33) * CFrame.Angles(math.rad(-8), 0, 0), Color3.fromRGB(78, 52, 34))
-	local BITS = {
-		Color3.fromRGB(70, 160, 60), Color3.fromRGB(210, 50, 40), Color3.fromRGB(240, 150, 40),
-		Color3.fromRGB(245, 235, 200), Color3.fromRGB(60, 120, 50), Color3.fromRGB(200, 70, 40),
-	}
-	local rng = Random.new(5)
-	for i = 1, 12 do
-		propPart(m, Vector3.new(0.06, 0.06, 0.06),
-			base * CFrame.new(rng:NextNumber(-0.11, 0.11), 1.34 + rng:NextNumber(-0.17, 0.17), -0.37)
-			* CFrame.Angles(rng:NextNumber(0, 1), rng:NextNumber(0, 1), 0), BITS[i % #BITS + 1])
-	end
-end
-
--- Pozole rojo: a flared clay bowl of red broth with hominy, pork, beans and
--- a pile of fresh greens in the middle.
-local function buildPozole(m, base)
-	local CLAY = Color3.fromRGB(150, 78, 48)
-	local RIM = Color3.fromRGB(172, 94, 60)
-	-- flared bowl: stacked bands that widen toward the rim
-	for i = 0, 4 do
-		propPart(m, Vector3.new(0.13, 1.0 + i * 0.12, 1.0 + i * 0.12), base * CFrame.new(0, 0.06 + i * 0.12, 0) * UP, CLAY, Enum.PartType.Cylinder)
-	end
-	propPart(m, Vector3.new(0.09, 1.62, 1.62), base * CFrame.new(0, 0.62, 0) * UP, RIM, Enum.PartType.Cylinder)
-	local top = 0.68
-	propPart(m, Vector3.new(0.04, 1.38, 1.38), base * CFrame.new(0, top, 0) * UP, Color3.fromRGB(196, 32, 24), Enum.PartType.Cylinder)
-	local rng = Random.new(3)
-	local function at(a, r, y)
-		return base * CFrame.new(math.cos(a) * r, top + y, math.sin(a) * r)
-	end
-	-- hominy: clusters of puffy golden kernels
-	for i = 0, 3 do
-		local a = i / 4 * math.pi * 2 + 0.4
-		for k = 1, 4 do
-			propPart(m, Vector3.new(0.11, 0.11, 0.11), at(a, 0.44, 0.04) * CFrame.new(rng:NextNumber(-0.08, 0.08), rng:NextNumber(0, 0.05), rng:NextNumber(-0.08, 0.08)),
-				k % 2 == 0 and Color3.fromRGB(250, 196, 70) or Color3.fromRGB(244, 160, 48), Enum.PartType.Ball)
-		end
-	end
-	-- pork chunks
-	for i = 0, 3 do
-		local a = i / 4 * math.pi * 2 - 0.35
-		propPart(m, Vector3.new(0.15, 0.1, 0.15), at(a, 0.47, 0.03) * CFrame.Angles(rng:NextNumber(-0.3, 0.3), rng:NextNumber(0, 3), 0),
-			Color3.fromRGB(150, 84, 56))
-	end
-	-- beans
-	for i = 0, 5 do
-		local a = i / 6 * math.pi * 2 + 0.9
-		propPart(m, Vector3.new(0.09, 0.09, 0.09), at(a, rng:NextNumber(0.25, 0.58), 0.02), Color3.fromRGB(176, 58, 36), Enum.PartType.Ball)
-	end
-	-- fresh greens piled in the middle
-	for i = 0, 7 do
-		local a = i / 8 * math.pi * 2
-		local g = i % 2 == 0 and Color3.fromRGB(46, 156, 56) or Color3.fromRGB(30, 112, 40)
-		propPart(m, Vector3.new(0.14, 0.04, 0.3), at(a, 0.12, 0.1) * CFrame.Angles(0, -a, 0) * CFrame.Angles(0, 0, math.rad(-35)), g)
-	end
-	propPart(m, Vector3.new(0.16, 0.16, 0.16), at(0, 0, 0.16) * CFrame.Angles(0.5, 0.7, 0), Color3.fromRGB(70, 176, 70))
-end
-
-local function dishModel(recipeId)
-	local m = Instance.new("Model")
-	m.Name = "HeldDish"
-	local up = UP
-	local function p(size, cf, color, shape)
-		return propPart(m, size, cf, color, shape)
-	end
-	if recipeId == "Horchata" then
-		buildHorchata(m, CFrame.new(0, -0.35, 0))
-		m.WorldPivot = CFrame.new()
-		return m
-	elseif recipeId == "Burrito" then
-		buildBurrito(m, CFrame.new(0, -0.35, 0))
-		m.WorldPivot = CFrame.new()
-		return m
-	elseif recipeId == "Pozole" then
-		buildPozole(m, CFrame.new())
-		m.WorldPivot = CFrame.new()
-		return m
-	end
-	p(Vector3.new(0.12, 1.8, 1.8), up, Color3.fromRGB(245, 245, 240), Enum.PartType.Cylinder)
-	if recipeId == "Taco" then
-		for _, src in ipairs(getTacoTemplate():GetChildren()) do
-			local c = src:Clone()
-			c.CFrame = CFrame.new(0, 0.06, 0) * src.CFrame
-			c.Parent = m
-		end
-	elseif recipeId == "Quesadilla" then
-		p(Vector3.new(0.25, 1.4, 1.4), CFrame.new(0, 0.15, 0) * up, Color3.fromRGB(226, 180, 90), Enum.PartType.Cylinder)
-		p(Vector3.new(0.06, 0.06, 1.4), CFrame.new(0, 0.29, 0), Color3.fromRGB(150, 100, 40))
-	else
-		p(Vector3.new(1.1, 0.7, 0.7), CFrame.new(0, 0.6, 0) * up, Color3.fromRGB(245, 236, 214), Enum.PartType.Cylinder)
-		p(Vector3.new(0.05, 0.6, 0.6), CFrame.new(0, 1.16, 0) * up, Color3.fromRGB(170, 110, 60), Enum.PartType.Cylinder)
-		p(Vector3.new(0.08, 1, 0.08), CFrame.new(0.15, 1.4, 0) * CFrame.Angles(0, 0, math.rad(12)), Color3.fromRGB(236, 72, 153))
-	end
-	m.WorldPivot = CFrame.new()
-	return m
-end
-
-local function attachVisual(player, recipeId)
-	local char = player.Character
-	if not char then
-		return
-	end
-	local old = char:FindFirstChild("HeldDish")
-	if old then
-		old:Destroy()
-	end
-	if not recipeId then
-		return
-	end
-	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-	if not torso then
-		return
-	end
-	local m = dishModel(recipeId)
-	m:PivotTo(torso.CFrame * CFrame.new(0, -0.5, -1.5))
-	for _, part in ipairs(m:GetChildren()) do
-		local w = Instance.new("WeldConstraint")
-		w.Part0 = torso
-		w.Part1 = part
-		w.Parent = part
-	end
-	m.Parent = char
-end
+CS.CanHandle = canHandle
 
 local function handText(dish)
-	local r = Config.Recipes[dish.Recipe]
+	local r = recipeOf(dish)
+	if dish.Ruined then
+		return ("💀 %s %s · ¡arruinado! Tíralo."):format(r.Icon, r.Name)
+	end
+	if not dish.Done then
+		local st = stageOf(dish)
+		return ("%s %s · sin terminar\n➡️ %s: %s"):format(r.Icon, r.Name, Kitchen.Stations[st.Station].Name, st.Label)
+	end
 	local names = {}
 	for _, k in ipairs(Config.ToppingOrder[r.Pool or ""] or {}) do
 		if dish.Picks[k] then
 			table.insert(names, Config.Toppings[k].Name)
 		end
 	end
-	local s = ("%s %s · %d%%"):format(r.Icon, r.Name, math.floor(dish.Timing + 0.5))
+	local s = ("%s %s · %d%%"):format(r.Icon, r.Name, math.floor(dish.Quality + 0.5))
 	if #names > 0 then
 		s ..= "\n" .. table.concat(names, ", ")
 	end
 	return s
 end
 
-function CS.Init(registry)
-	S = registry
-	task.spawn(getTacoTemplate)
-	for _, plot in pairs(S.RestaurantService.Plots) do
-		for _, d in ipairs(plot.Model:GetDescendants()) do
-			if d:IsA("BasePart") and d.Name == "Station" then
-				local t = d:GetAttribute("StationType")
-				local pr = Instance.new("ProximityPrompt")
-				pr.ActionText = t == "Drinks" and "Make a drink" or "Cook"
-				pr.ObjectText = t == "Drinks" and "Aguas frescas" or "Grill"
-				pr.MaxActivationDistance = 9
-				pr.RequiresLineOfSight = false
-				pr.HoldDuration = 0
-				pr.Enabled = isStationUnlocked(d)
-				pr.Parent = d
-				stations[d] = { Plot = plot, Type = t }
-				pr.Triggered:Connect(function(p)
-					CS.Open(p, d)
-				end)
+local function slotCFrame(station, i, n)
+	local top = station.CFrame * CFrame.new(0, station.Size.Y / 2, 0)
+	local step = math.min(1.8, station.Size.X / n)
+	return top * CFrame.new((i - (n + 1) / 2) * step, 0, 0)
+end
+
+local function showSlotVisual(station, i, dish)
+	local info = stations[station]
+	if info.Visuals[i] then
+		info.Visuals[i]:Destroy()
+		info.Visuals[i] = nil
+	end
+	if not dish then
+		return
+	end
+	local m = DishModels.Build(recipeOf(dish).Model)
+	m.Name = "SlotDish"
+	for _, p in ipairs(m:GetDescendants()) do
+		if p:IsA("BasePart") then
+			p.Anchored = true
+		end
+	end
+	local base = slotCFrame(station, i, #info.Slots)
+	m:PivotTo(base)
+	local cf, size = m:GetBoundingBox()
+	m:PivotTo(base * CFrame.new(0, base.Y - (cf.Y - size.Y / 2) + 0.02, 0))
+	m.Parent = station.Parent
+	info.Visuals[i] = m
+end
+
+-- Move a dish to a new place (nil = nowhere). Keeps hands, slots, visuals and the
+-- dish's active cooking time in sync. loc: { Kind = "Hand"|"Slot"|"Work", ... }
+local function setLocation(dish, loc, workStart)
+	local old = dish.Location
+	if old then
+		if old.Kind == "Hand" then
+			if hands[old.Player] == dish then
+				hands[old.Player] = nil
+				DishModels.AttachToCharacter(old.Player, nil)
+				old.Player:SetAttribute("HandText", nil)
+			end
+		elseif old.Kind == "Slot" then
+			local info = stations[old.Station]
+			if info.Slots[old.Slot] == dish then
+				info.Slots[old.Slot] = false
+				showSlotVisual(old.Station, old.Slot, nil)
+			end
+		elseif old.Kind == "Work" then
+			dish.WorkTime += os.clock() - dish.WorkStart
+		end
+	end
+	dish.Location = loc
+	if not loc then
+		return
+	end
+	if loc.Kind == "Hand" then
+		hands[loc.Player] = dish
+		DishModels.AttachToCharacter(loc.Player, recipeOf(dish).Model)
+		loc.Player:SetAttribute("HandText", handText(dish))
+	elseif loc.Kind == "Slot" then
+		stations[loc.Station].Slots[loc.Slot] = dish
+		showSlotVisual(loc.Station, loc.Slot, dish)
+	elseif loc.Kind == "Work" then
+		dish.WorkStart = workStart or os.clock()
+	end
+end
+
+local function destroyDish(dish)
+	setLocation(dish, nil)
+	dishes[dish.Id] = nil
+end
+
+local function freeSlot(station)
+	for i, d in ipairs(stations[station].Slots) do
+		if not d then
+			return i
+		end
+	end
+	return nil
+end
+
+-- Somewhere safe for a dish that has to leave a station or a player: a free slot at
+-- that station, else the player's free hands, else it's lost.
+local function park(dish, station, player)
+	local i = station and freeSlot(station)
+	if i then
+		setLocation(dish, { Kind = "Slot", Station = station, Slot = i })
+		return "slot"
+	end
+	if player and player.Parent and not hands[player] then
+		setLocation(dish, { Kind = "Hand", Player = player })
+		return "hand"
+	end
+	destroyDish(dish)
+	return "lost"
+end
+
+local function newDish(recipeId, plot, cook, mode, practice)
+	nextDishId += 1
+	local dish = {
+		Id = "d" .. nextDishId,
+		Recipe = recipeId,
+		Kitchen = plot,
+		Cook = cook,
+		CookName = cook.DisplayName,
+		Stage = 1,
+		Results = {}, -- [stageIndex] = { Score?, Mistake?, Auto? }
+		Picks = {}, -- set of picked toppings (Order stages)
+		Mode = mode.Id,
+		RewardMult = mode.Reward or 1,
+		Practice = practice,
+		WorkTime = 0,
+		Done = false,
+		Ruined = false,
+		Quality = 0,
+	}
+	dishes[dish.Id] = dish
+	return dish
+end
+
+-- Stages that need no player: Quick stages, upgrade-automated ones (TortillaPress),
+-- and skill stages in quick mode.
+local function autoScore(dish, stage, ownerData)
+	if stage.Kind == "Quick" then
+		return 100
+	end
+	if stage.Kind == "Skill" then
+		if stage.AutoWith and ownerData and ownerData.upgrades[stage.AutoWith] then
+			return 100
+		end
+		local mode = Mastery.ById[dish.Mode]
+		if mode and mode.Quick then
+			return mode.QuickScore
+		end
+	end
+	return nil
+end
+
+local function advanceAuto(dish)
+	local ownerData = ownerDataOf(dish)
+	local stages = recipeOf(dish).Stages
+	while dish.Stage <= #stages do
+		local score = autoScore(dish, stages[dish.Stage], ownerData)
+		if not score then
+			break
+		end
+		dish.Results[dish.Stage] = { Score = score, Auto = true }
+		dish.Stage += 1
+	end
+end
+
+-- The stage as the client plays it, tuned by upgrades, cooking mode and practice.
+local function stageView(dish)
+	local st = stageOf(dish)
+	local ownerData = ownerDataOf(dish)
+	local mg = minigameOf(st)
+	local v = {
+		Dish = dish.Id, Index = dish.Stage, Total = #recipeOf(dish).Stages, Recipe = dish.Recipe, Practice = dish.Practice,
+		Id = st.Id, Kind = st.Kind, Minigame = mg, Label = st.Label, Hint = st.Hint or "",
+		Pool = st.Pool, Speed = st.Speed, Width = st.Width, Rate = st.Rate,
+	}
+	for up, fx in pairs(Kitchen.UpgradeEffects) do
+		if fx.Minigame == mg and ownerData and ownerData.upgrades[up] then
+			for _, f in ipairs({ "Width", "Speed", "Rate" }) do
+				if fx[f] and v[f] then
+					v[f] *= fx[f]
+				end
 			end
 		end
 	end
-	S.Net.Get("CookFinish").OnServerInvoke = function(p, token, recipeId, scores, picks)
-		local ok, res = pcall(CS.Finish, p, token, recipeId, scores, picks)
-		if ok then
-			return res
+	local mode = Mastery.ById[dish.Mode] or Mastery.ById.Beginner
+	if not mode.Quick then
+		for _, f in ipairs({ "Width", "Speed", "Rate" }) do
+			if mode[f] and v[f] then
+				v[f] *= mode[f]
+			end
 		end
-		warn("[CookingService] " .. tostring(res))
-		return { ok = false, msg = "Something went wrong in the kitchen." }
 	end
-	S.Net.Get("CookCancel").OnServerEvent:Connect(function(p, token)
-		-- Only cancel the session the client means; a late cancel must not kill a newer one.
-		local s = sessions[p]
-		if s and s.Token == token then
-			CS.CancelSession(p, false)
+	if dish.Practice and v.Width then
+		v.Width *= Config.PracticeWidthBonus
+	end
+	return v
+end
+
+local function mistakeSummary(dish)
+	local out = {}
+	for _, res in pairs(dish.Results) do
+		if res.Mistake then
+			out[res.Mistake] = (out[res.Mistake] or 0) + 1
 		end
-	end)
-	S.Net.Get("Discard").OnServerEvent:Connect(function(p)
-		if hands[p] then
-			CS.TakeHand(p)
-			S.Net.Notify(p, "Dish tossed. Abuela pretends she didn't see that. 🙈")
+	end
+	return out
+end
+
+-- A dish for the picker, as this player sees it at this station type.
+local function dishView(player, dish, stationType)
+	local r = recipeOf(dish)
+	local v = {
+		Id = dish.Id, Recipe = dish.Recipe, Icon = r.Icon, Name = r.Name, Cook = dish.CookName,
+		Progress = math.min(dish.Stage - 1, #r.Stages), Total = #r.Stages, Done = dish.Done, Ruined = dish.Ruined,
+		InHand = dish.Location and dish.Location.Kind == "Hand",
+	}
+	local mine = canHandle(player, dish)
+	local inSlot = dish.Location and dish.Location.Kind == "Slot"
+	v.CanDiscard = inSlot and S.RestaurantService.CanWork(player, dish.Kitchen) and (player == dish.Kitchen.Owner or player == dish.Cook)
+	if dish.Done then
+		v.Status = dish.Ruined and "💀 Arruinado" or ("✅ Listo · %d%%"):format(math.floor(dish.Quality + 0.5))
+		v.CanTake = mine and inSlot
+	elseif dish.ReadyAt then
+		local left = dish.ReadyAt - os.clock()
+		v.ReadyIn = math.max(0, left)
+		v.Status = left > 0 and ("⏳ " .. stageOf(dish).Label) or "✅ ¡Ya está! Recógelo"
+		v.CanTake = mine and inSlot and left <= 0
+	else
+		local st = stageOf(dish)
+		if st.Station ~= stationType then
+			v.Status = "➡️ Llévalo a " .. Kitchen.Stations[st.Station].Name
+			v.CanTake = mine and inSlot
+		else
+			v.Status = "Siguiente: " .. st.Label
+			v.CanContinue = mine
 		end
-	end)
+	end
+	return v
+end
+
+----------------------------------------------------------------------
+-- Sessions
+----------------------------------------------------------------------
+local function endSession(player)
+	local s = sessions[player]
+	if not s then
+		return
+	end
+	sessions[player] = nil
+	if busy[s.Station] == player then
+		busy[s.Station] = nil
+	end
+end
+
+-- A finished dish: score it, count it, then hand it over (or to Abuela's test).
+local function complete(player, s, dish)
+	local r = recipeOf(dish)
+	local worked = dish.WorkTime + (os.clock() - dish.WorkStart)
+	if worked < r.MinSeconds then
+		destroyDish(dish)
+		endSession(player)
+		return { ok = false, msg = "Whoa, too fast! Even Abuela isn't that quick." }
+	end
+	dish.Done = true
+	dish.Quality, dish.Ruined = Quality.CookQuality(r, dish.Results)
+	local myData = S.DataService.Get(player)
+	if myData then
+		myData.stats.cooked += 1
+		myData.stats[dish.Recipe] = (myData.stats[dish.Recipe] or 0) + 1
+		if not dish.Ruined and not dish.Practice and dish.Quality >= Mastery.SuccessQuality then
+			myData.mastery[dish.Recipe] = (myData.mastery[dish.Recipe] or 0) + 1
+		end
+	end
+	endSession(player)
+	local result = { ok = true, Next = "done", Quality = dish.Quality, Ruined = dish.Ruined, Mistakes = mistakeSummary(dish) }
+	local plot = dish.Kitchen
+	local challenge = plot.Owner == player and S.AbuelaService.GetChallenge(player)
+	if challenge and challenge.Lesson.Recipe == dish.Recipe then
+		destroyDish(dish)
+		S.AbuelaService.OnChallengeDish(player, dish)
+		result.Challenge = true
+		return result
+	end
+	if hands[player] then
+		local where = park(dish, s.Station, nil)
+		if where == "lost" then
+			return { ok = false, msg = "Your hands are full!" }
+		end
+		result.Parked = true
+		return result
+	end
+	setLocation(dish, { Kind = "Hand", Player = player })
+	if plot.Owner == player then
+		S.AbuelaService.OnCooked(player, dish)
+	end
+	return result
+end
+
+-- After a dish moved forward: finish it, keep cooking here, start a background
+-- stage in a slot, or hand it over to carry to the next station.
+local function progress(player, s, dish)
+	advanceAuto(dish)
+	local r = recipeOf(dish)
+	if dish.Stage > #r.Stages then
+		return complete(player, s, dish)
+	end
+	local st = stageOf(dish)
+	if st.Station == s.Type and isInteractive(st) then
+		if not (dish.Location and dish.Location.Kind == "Work") then
+			setLocation(dish, { Kind = "Work", Station = s.Station, Player = player })
+		end
+		s.Dish = dish
+		s.LastActive = os.clock()
+		return { ok = true, Next = "continue", Stage = stageView(dish) }
+	end
+	if st.Kind == "Background" and st.Station == s.Type then
+		local i = freeSlot(s.Station)
+		if i then
+			dish.ReadyAt = os.clock() + st.Seconds
+			setLocation(dish, { Kind = "Slot", Station = s.Station, Slot = i })
+			endSession(player)
+			return { ok = true, Next = "background", Label = st.Label, ReadyIn = st.Seconds }
+		end
+	end
+	-- Next step is at another station (or there's no room here): carry it.
+	endSession(player)
+	local where = park(dish, hands[player] and s.Station or nil, player)
+	if where == "lost" then
+		return { ok = false, msg = "No room for that dish, so it was lost." }
+	end
+	local noRoom = st.Kind == "Background" and st.Station == s.Type
+	local nextStep = noRoom and "noroom" or (where == "hand" and "move" or "parked")
+	return { ok = true, Next = nextStep, Station = Kitchen.Stations[st.Station].Name, Label = st.Label }
+end
+
+function CS.CancelSession(player, tellClient)
+	local s = sessions[player]
+	if not s then
+		return
+	end
+	local dish = s.Dish
+	endSession(player)
+	if dish and dish.Location and dish.Location.Kind == "Work" then
+		-- Walking away mid-recipe parks the dish here so it can be finished later.
+		local where = park(dish, s.Station, player)
+		if where == "lost" then
+			S.Net.Notify(player, "No room to set your dish down, so it was tossed.", "warn")
+		end
+	end
+	if tellClient then
+		S.Net.Fire("CloseStation", player)
+	end
+end
+
+local function pickerData(player, s)
+	local plot, info = s.Plot, stations[s.Station]
+	local ownerData = S.DataService.Get(plot.Owner)
+	local myData = S.DataService.Get(player)
+	local challenge = plot.Owner == player and S.AbuelaService.GetChallenge(player)
+	local hand = hands[player]
+	local continueHere, atStation = {}, {}
+	if hand and hand.Kitchen == plot and not hand.Done and not hand.ReadyAt and stageOf(hand).Station == s.Type and canHandle(player, hand) then
+		table.insert(continueHere, dishView(player, hand, s.Type))
+	end
+	for _, d in ipairs(info.Slots) do
+		if d then
+			local v = dishView(player, d, s.Type)
+			table.insert(v.CanContinue and continueHere or atStation, v)
+		end
+	end
+	local canStart = hand == nil or (challenge and true or false)
+	local recipes = {}
+	for _, id in ipairs(Config.RecipeOrder) do
+		local r = Config.Recipes[id]
+		if r.Station == s.Type then
+			local allowed, practice = CS.RecipeAccess(ownerData, id)
+			practice = practice and not challenge
+			local mode = Mastery.Resolve(myData, id, myData.cookMode, practice or challenge)
+			table.insert(recipes, {
+				Id = id, Name = r.Name, Icon = r.Icon, Locked = not allowed, Practice = practice, Blocked = not canStart,
+				UnlockLevel = r.Unlock.Level > 1 and r.Unlock.Level or nil, Mentor = r.Teach.Mentor,
+				Mastery = Mastery.Count(myData, id), Mode = mode.Id,
+			})
+		end
+	end
+	local cam = s.Station:FindFirstChild("CamPoint")
+	return {
+		Token = s.Token,
+		Type = s.Type,
+		StationName = Kitchen.Stations[s.Type].Name,
+		Cam = cam and cam.CFrame,
+		Recipes = recipes,
+		Continue = continueHere,
+		Here = atStation,
+		CookMode = myData.cookMode,
+		Orders = S.CustomerService.GetOpenOrders(plot),
+		Challenge = challenge and { Recipe = challenge.Lesson.Recipe, Rule = challenge.Lesson.RuleText } or nil,
+	}
 end
 
 function CS.Open(player, station)
@@ -416,7 +502,7 @@ function CS.Open(player, station)
 		if existing.Station == station then
 			return
 		end
-		CS.CancelSession(player, true) -- walked to another station: drop the old session
+		CS.CancelSession(player, true) -- walked to another station: park what you were making
 	end
 	if not plot.Owner then
 		S.Net.Notify(player, "Nobody runs this kitchen right now.", "warn")
@@ -427,15 +513,17 @@ function CS.Open(player, station)
 		return
 	end
 	local ownerData = S.DataService.Get(plot.Owner)
-	if not ownerData then
+	local myData = S.DataService.Get(player)
+	if not ownerData or not myData then
 		return
 	end
-	if ownerData.tutorial == 0 then
+	if not ownerData.met then
 		S.Net.Notify(player, "Talk to Abuela first! 👵 She's inside the house.", "warn")
 		return
 	end
 	local challenge = plot.Owner == player and S.AbuelaService.GetChallenge(player)
-	if hands[player] and not challenge then
+	local hand = hands[player]
+	if hand and hand.Done and not challenge then
 		S.Net.Notify(player, "Your hands are full! Serve that dish or toss it first.", "warn")
 		return
 	end
@@ -444,155 +532,207 @@ function CS.Open(player, station)
 		S.Net.Notify(player, "Someone is already cooking here.", "warn")
 		return
 	end
-	local recipes = {}
-	for _, id in ipairs(Config.RecipeOrder) do
-		local r = Config.Recipes[id]
-		if r.Station == info.Type then
-			local allowed, practice = CS.RecipeAccess(ownerData, id)
-			local steps = computeSteps(id, ownerData, practice and not challenge)
-			table.insert(recipes, {
-				Id = id, Name = r.Name, Icon = r.Icon, Locked = not allowed, Practice = practice and not challenge, Steps = steps,
-				UnlockLevel = r.UnlockLevel,
-			})
-		end
-	end
 	local token = HttpService:GenerateGUID(false)
-	sessions[player] = { Token = token, Station = station, Plot = plot, Type = info.Type, Start = os.clock() }
+	local s = { Token = token, Station = station, Plot = plot, Type = info.Type, Start = os.clock(), LastActive = os.clock() }
+	sessions[player] = s
 	busy[station] = player
-	local cam = station:FindFirstChild("CamPoint")
-	S.Net.Fire("OpenStation", player, {
-		Token = token,
-		Type = info.Type,
-		Cam = cam and cam.CFrame,
-		Recipes = recipes,
-		Orders = S.CustomerService.GetOpenOrders(plot),
-		Challenge = challenge and { Recipe = challenge.Lesson.Recipe, Rule = challenge.Lesson.RuleText } or nil,
-	})
-	task.delay(120, function()
-		local s = sessions[player]
-		if s and s.Token == token then
-			CS.CancelSession(player, true)
+	S.Net.Fire("OpenStation", player, pickerData(player, s))
+	task.spawn(function()
+		while sessions[player] == s do
+			task.wait(10)
+			if sessions[player] == s and os.clock() - s.LastActive > SESSION_IDLE then
+				CS.CancelSession(player, true)
+			end
 		end
 	end)
 end
 
-function CS.CancelSession(player, tellClient)
-	local s = sessions[player]
-	if not s then
-		return
-	end
-	sessions[player] = nil
-	if busy[s.Station] == player then
-		busy[s.Station] = nil
-	end
-	if tellClient then
-		S.Net.Fire("CloseStation", player)
-	end
-end
-
-function CS.Finish(player, token, recipeId, scores, picks)
+-- Picker actions: start a recipe, continue / take / toss a dish.
+function CS.Action(player, token, action, arg, wantedMode)
 	local s = sessions[player]
 	if not s or s.Token ~= token then
 		return { ok = false, msg = "That cooking session expired." }
 	end
-	sessions[player] = nil
-	if busy[s.Station] == player then
-		busy[s.Station] = nil
-	end
-	local r = type(recipeId) == "string" and Config.Recipes[recipeId]
-	if not r or r.Station ~= s.Type then
-		return { ok = false, msg = "You can't make that here." }
+	if s.Dish then
+		return { ok = false, msg = "Finish what you're cooking first." }
 	end
 	local plot = s.Plot
 	if not S.RestaurantService.CanWork(player, plot) then
+		CS.CancelSession(player, false)
 		return { ok = false, msg = "You're no longer working in this kitchen." }
 	end
-	local ownerData = S.DataService.Get(plot.Owner)
-	local allowed, practice = CS.RecipeAccess(ownerData, recipeId)
-	if not allowed then
-		return { ok = false, msg = "Abuela hasn't taught that recipe yet." }
-	end
-	if os.clock() - s.Start < r.MinSeconds then
-		return { ok = false, msg = "Whoa, too fast! Even Abuela isn't that quick." }
-	end
-	local challenge = plot.Owner == player and S.AbuelaService.GetChallenge(player)
-	local steps, auto = computeSteps(recipeId, ownerData, practice and not challenge)
-	local timingScores = {}
-	if type(scores) ~= "table" then
-		scores = {}
-	end
-	local n = 0
-	for _, st in ipairs(steps) do
-		if st.Kind ~= "Pick" then
-			n += 1
+	s.LastActive = os.clock()
+	if action == "start" then
+		local r = type(arg) == "string" and Config.Recipes[arg]
+		if not r or r.Station ~= s.Type then
+			return { ok = false, msg = "You can't make that here." }
 		end
-	end
-	for i = 1, n do
-		local v = scores[i]
-		if type(v) ~= "number" or v ~= v then
-			v = 0
+		local ownerData = S.DataService.Get(plot.Owner)
+		local myData = S.DataService.Get(player)
+		local allowed, practice = CS.RecipeAccess(ownerData, arg)
+		if not allowed then
+			return { ok = false, msg = "Abuela hasn't taught that recipe yet." }
 		end
-		table.insert(timingScores, math.clamp(v, 0, 100))
-	end
-	for _ = 1, auto do
-		table.insert(timingScores, 100)
-	end
-	local timing = 100
-	if #timingScores > 0 then
-		local sum = 0
-		for _, v in ipairs(timingScores) do
-			sum += v
+		local challenge = plot.Owner == player and S.AbuelaService.GetChallenge(player)
+		if hands[player] and not challenge then
+			return { ok = false, msg = "Your hands are full!" }
 		end
-		timing = sum / #timingScores
+		local has, missing = PantryService.Has(plot, r.Uses)
+		if not has then
+			return { ok = false, msg = ("You're out of %s!"):format(Pantry[missing].Name) }
+		end
+		PantryService.Consume(plot, r.Uses)
+		practice = practice and not challenge
+		local mode = Mastery.Resolve(myData, arg, type(wantedMode) == "string" and wantedMode or myData.cookMode, practice or challenge)
+		local dish = newDish(arg, plot, player, mode, practice)
+		-- Cooking time counts from opening the station, as it always has.
+		setLocation(dish, { Kind = "Work", Station = s.Station, Player = player }, s.Start)
+		s.Dish = dish
+		return progress(player, s, dish)
 	end
-	local pickSet = {}
-	if r.Pool and type(picks) == "table" then
+	local dish = type(arg) == "string" and dishes[arg]
+	if not dish or dish.Kitchen ~= plot then
+		return { ok = false, msg = "That dish is gone." }
+	end
+	local loc = dish.Location
+	local inMyHand = loc.Kind == "Hand" and loc.Player == player
+	local inThisStation = loc.Kind == "Slot" and loc.Station == s.Station
+	if action == "discard" then
+		if not inThisStation or not (player == plot.Owner or player == dish.Cook) then
+			return { ok = false, msg = "Only the kitchen's owner or the cook can toss that dish." }
+		end
+		destroyDish(dish)
+		return { ok = true, Next = "refresh", Picker = pickerData(player, s) }
+	end
+	if not canHandle(player, dish) or not (inMyHand or inThisStation) then
+		return { ok = false, msg = ("That's %s's dish. Only they or the kitchen's owner can touch it."):format(dish.CookName) }
+	end
+	if action == "continue" then
+		if dish.Done or dish.ReadyAt or stageOf(dish).Station ~= s.Type then
+			return { ok = false, msg = "That dish can't be continued here." }
+		end
+		setLocation(dish, { Kind = "Work", Station = s.Station, Player = player })
+		s.Dish = dish
+		return progress(player, s, dish)
+	elseif action == "take" then
+		if not inThisStation then
+			return { ok = false, msg = "That dish isn't here." }
+		end
+		if dish.ReadyAt then
+			local now = os.clock()
+			if now < dish.ReadyAt then
+				return { ok = false, msg = "Not ready yet. ¡Paciencia!" }
+			end
+			-- Collect a background stage: on time is perfect, late costs, very late burns.
+			local st = stageOf(dish)
+			local late = now - dish.ReadyAt
+			local score = late <= st.Window and 100 or (late <= st.Window * 3 and 55 or 0)
+			dish.Results[dish.Stage] = { Score = score, Mistake = Quality.Classify(st, score, { Severe = late > st.Window * 3 }) }
+			dish.ReadyAt = nil
+			dish.Stage += 1
+			setLocation(dish, { Kind = "Work", Station = s.Station, Player = player })
+			s.Dish = dish
+			return progress(player, s, dish)
+		end
+		if hands[player] then
+			return { ok = false, msg = "Your hands are full!" }
+		end
+		setLocation(dish, { Kind = "Hand", Player = player })
+		endSession(player)
+		return { ok = true, Next = "taken" }
+	end
+	return { ok = false, msg = "Unknown action." }
+end
+
+-- One stage's input from the client's minigame.
+function CS.Stage(player, token, dishId, index, input)
+	local s = sessions[player]
+	if not s or s.Token ~= token then
+		return { ok = false, msg = "That cooking session expired." }
+	end
+	local dish = s.Dish
+	if not dish or dish.Id ~= dishId or not dish.Location or dish.Location.Kind ~= "Work" then
+		return { ok = false, msg = "That cooking session expired." }
+	end
+	if not S.RestaurantService.CanWork(player, s.Plot) then
+		return { ok = false, msg = "You're no longer working in this kitchen." }
+	end
+	if index ~= dish.Stage then
+		return { ok = false, msg = "Out of step, mijo. Try again." }
+	end
+	s.LastActive = os.clock()
+	input = type(input) == "table" and input or {}
+	local st = stageOf(dish)
+	local score, mistake
+	if st.Kind == "Skill" then
+		score = input.Score
+		if type(score) ~= "number" or score ~= score then
+			score = 0
+		end
+		score = math.clamp(score, 0, 100)
+		local overflow = input.Overflow == true and minigameOf(st) == "Pour"
+		mistake = Quality.Classify(st, score, { Overflow = overflow })
+		dish.Results[index] = { Score = score, Mistake = mistake }
+	elseif st.Kind == "Order" then
 		local allowedPicks = {}
-		for _, k in ipairs(Config.ToppingOrder[r.Pool]) do
+		for _, k in ipairs(Config.ToppingOrder[st.Pool] or {}) do
 			allowedPicks[k] = true
 		end
-		for _, k in ipairs(picks) do
+		for _, k in ipairs(type(input.Picks) == "table" and input.Picks or {}) do
 			if type(k) == "string" and allowedPicks[k] then
-				pickSet[k] = true
+				dish.Picks[k] = true
 			end
 		end
+		dish.Results[index] = {}
+	else
+		return { ok = false, msg = "That step doesn't need you." }
 	end
-	local dish = { Recipe = recipeId, Timing = timing, Picks = pickSet }
-	local myData = S.DataService.Get(player)
-	if myData then
-		myData.stats.cooked += 1
-		myData.stats[recipeId] = (myData.stats[recipeId] or 0) + 1
-	end
-	if challenge and challenge.Lesson.Recipe == recipeId then
-		S.AbuelaService.OnChallengeDish(player, dish)
-		return { ok = true, Quality = timing, Challenge = true }
-	end
-	if hands[player] then
-		return { ok = false, msg = "Your hands are full!" }
-	end
-	CS.SetHand(player, dish)
-	if plot.Owner == player then
-		S.AbuelaService.OnCooked(player, dish)
-	end
-	return { ok = true, Quality = timing }
+	dish.Stage += 1
+	local res = progress(player, s, dish)
+	res.Score, res.Mistake = score, mistake
+	return res
 end
 
-function CS.SetHand(player, dish)
-	hands[player] = dish
-	attachVisual(player, dish.Recipe)
-	player:SetAttribute("HandText", handText(dish))
-end
-
+----------------------------------------------------------------------
+-- Hands
+----------------------------------------------------------------------
 function CS.GetHand(player)
 	return hands[player]
 end
 
+-- Removes the dish in hand from the game and returns it (served, tasted, tossed).
 function CS.TakeHand(player)
 	local dish = hands[player]
-	hands[player] = nil
-	attachVisual(player, nil)
-	player:SetAttribute("HandText", nil)
+	if dish then
+		destroyDish(dish)
+	end
 	return dish
+end
+
+-- Crew member leaving a kitchen: what they hold stays in that kitchen.
+function CS.ReturnToKitchen(player)
+	CS.CancelSession(player, true)
+	local dish = hands[player]
+	if not dish or S.RestaurantService.GetOwnedPlot(player) == dish.Kitchen then
+		return
+	end
+	for station, info in pairs(stations) do
+		if info.Plot == dish.Kitchen and freeSlot(station) then
+			park(dish, station, nil)
+			S.Net.Notify(player, "You left your dish in that kitchen.")
+			return
+		end
+	end
+	destroyDish(dish)
+end
+
+-- Kitchen closing (owner left): every dish that belongs to it goes away.
+function CS.ClearKitchen(plot)
+	for _, dish in pairs(dishes) do
+		if dish.Kitchen == plot then
+			destroyDish(dish)
+		end
+	end
 end
 
 function CS.OnDeath(player)
@@ -602,7 +742,124 @@ end
 
 function CS.OnPlayerRemoving(player)
 	CS.CancelSession(player, false)
+	local plot = S.RestaurantService.GetOwnedPlot(player)
+	if plot then
+		CS.ClearKitchen(plot)
+	end
+	CS.ReturnToKitchen(player)
+	local dish = hands[player]
+	if dish then
+		destroyDish(dish)
+	end
 	hands[player] = nil
+end
+
+----------------------------------------------------------------------
+-- Setup + recipe validation
+----------------------------------------------------------------------
+local function validateRecipes()
+	local errors = Validate.Run({
+		Config = Config,
+		Recipes = Config.Recipes,
+		Order = Config.RecipeOrder,
+		Kitchen = Kitchen,
+		Pantry = Pantry,
+		Models = DishModels.Keys,
+	})
+	-- every station a recipe uses must exist in the kitchens
+	local built = {}
+	for _, info in pairs(stations) do
+		built[info.Type] = true
+	end
+	for id, r in pairs(Config.Recipes) do
+		for _, st in ipairs(r.Stages or {}) do
+			if Kitchen.Stations[st.Station] and not built[st.Station] then
+				table.insert(errors, ("Recipe %s: no kitchen has a %s station"):format(id, st.Station))
+			end
+		end
+	end
+	if #errors > 0 then
+		for _, e in ipairs(errors) do
+			warn("[RecipeCheck] " .. e)
+		end
+		if RunService:IsStudio() then
+			error(("[RecipeCheck] %d recipe data problem(s); see the warnings above."):format(#errors))
+		end
+	end
+	return errors
+end
+CS.ValidateRecipes = validateRecipes
+
+function CS.Init(registry)
+	S = registry
+	task.spawn(DishModels.Prewarm)
+	for _, plot in pairs(S.RestaurantService.Plots) do
+		for _, d in ipairs(plot.Model:GetDescendants()) do
+			if d:IsA("BasePart") and d.Name == "Station" then
+				local t = d:GetAttribute("StationType")
+				local def = Kitchen.Stations[t]
+				local pr = Instance.new("ProximityPrompt")
+				pr.ActionText = def and def.Action or "Cook"
+				pr.ObjectText = t == "Drinks" and "Aguas frescas" or "Grill"
+				pr.MaxActivationDistance = 9
+				pr.RequiresLineOfSight = false
+				pr.HoldDuration = 0
+				pr.Enabled = isStationUnlocked(d)
+				pr.Parent = d
+				local slots = {}
+				for i = 1, def and def.Slots or 1 do
+					slots[i] = false
+				end
+				stations[d] = { Plot = plot, Type = t, Slots = slots, Visuals = {} }
+				pr.Triggered:Connect(function(p)
+					CS.Open(p, d)
+				end)
+			end
+		end
+	end
+	validateRecipes()
+	local function guard(name, fn)
+		return function(p, ...)
+			local ok, res = pcall(fn, p, ...)
+			if ok then
+				if not res.ok and sessions[p] then
+					CS.CancelSession(p, false)
+				end
+				return res
+			end
+			warn("[CookingService] " .. name .. ": " .. tostring(res))
+			CS.CancelSession(p, false)
+			return { ok = false, msg = "Something went wrong in the kitchen." }
+		end
+	end
+	S.Net.Get("CookAction").OnServerInvoke = guard("Action", CS.Action)
+	S.Net.Get("CookStage").OnServerInvoke = guard("Stage", CS.Stage)
+	S.Net.Get("CookCancel").OnServerEvent:Connect(function(p, token)
+		-- Only cancel the session the client means; a late cancel must not kill a newer one.
+		local s = sessions[p]
+		if s and s.Token == token then
+			CS.CancelSession(p, false)
+		end
+	end)
+	S.Net.Get("Discard").OnServerEvent:Connect(function(p)
+		local dish = hands[p]
+		if not dish then
+			return
+		end
+		local plot = dish.Kitchen
+		if p ~= plot.Owner and p ~= dish.Cook then
+			S.Net.Notify(p, "Only the kitchen's owner can toss that dish.", "warn")
+			return
+		end
+		CS.TakeHand(p)
+		S.Net.Notify(p, "Dish tossed. Abuela pretends she didn't see that. 🙈")
+	end)
+	S.Net.Get("SetCookMode").OnServerEvent:Connect(function(p, modeId)
+		local d = S.DataService.Get(p)
+		if d and type(modeId) == "string" and Mastery.ById[modeId] then
+			d.cookMode = modeId
+		end
+	end)
 end
 
 return CS

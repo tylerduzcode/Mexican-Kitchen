@@ -103,7 +103,7 @@ function M.Leave(player, announce)
 	plot.Crew[player] = nil
 	crewOf[player] = nil
 	player:SetAttribute("CrewOf", nil)
-	S.CookingService.CancelSession(player, true)
+	S.CookingService.ReturnToKitchen(player) -- food stays with the kitchen it was made in
 	if announce then
 		S.Net.Notify(player, "You left the crew.")
 		if plot.Owner then
@@ -116,7 +116,7 @@ function M.Disband(plot)
 	for p in pairs(plot.Crew) do
 		crewOf[p] = nil
 		p:SetAttribute("CrewOf", nil)
-		S.CookingService.CancelSession(p, true)
+		S.CookingService.ReturnToKitchen(p)
 		S.Net.Notify(p, "The kitchen's owner left, so the crew closed.", "warn")
 	end
 	plot.Crew = {}

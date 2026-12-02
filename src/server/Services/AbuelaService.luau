@@ -9,7 +9,6 @@ local S
 local challenges = {} -- player -> { Lesson, Index, EndAt, Made }
 local rng = Random.new()
 local LESSONS = #Config.Lessons
-local DONE = LESSONS + 2
 
 local function pick(t)
 	return t[rng:NextInteger(1, #t)]
@@ -19,8 +18,10 @@ local function getData(p)
 	return S.DataService.Get(p)
 end
 
+-- The lesson in progress, found by its stable Id, and its position in Chapter 1.
 local function currentLesson(d)
-	return Config.Lessons[d.tutorial], d.tutorial
+	local l = Config.LessonById[d.lesson]
+	return l, l and l.Index
 end
 
 local function workSpotFor(recipeId)
@@ -128,7 +129,7 @@ function A.UpdateMarker(plot)
 	local d = plot.Owner and getData(plot.Owner)
 	local show = false
 	if d then
-		show = d.tutorial == 0 or (d.tutorial >= 1 and d.tutorial <= LESSONS and d.lessonPhase == "prove" and not challenges[plot.Owner])
+		show = not d.met or (currentLesson(d) ~= nil and d.lessonPhase == "prove" and not challenges[plot.Owner])
 	end
 	tag.Alert.Visible = show
 end
@@ -188,19 +189,22 @@ end
 ----------------------------------------------------------------------
 -- Objectives
 ----------------------------------------------------------------------
--- After Chapter 1, Abuela teaches level-gated recipes (like pozole) as you level up.
-local function teachLevelRecipes(player, d)
-	if d.tutorial < DONE then
-		return
-	end
+-- Is a recipe available yet (Unlock), separate from whether anyone taught it (Teach)?
+function A.IsUnlocked(d, r)
+	local u = r.Unlock
+	return d.level >= u.Level and (not u.Graduated or d.graduated)
+end
+
+-- Abuela teaches her talk-taught recipes (like pozole) once they unlock.
+-- Lesson-taught recipes are learned by passing the lesson instead.
+local function teachUnlockedRecipes(player, d)
 	for _, id in ipairs(Config.RecipeOrder) do
 		local r = Config.Recipes[id]
-		if r.UnlockLevel and not d.recipes[id] and d.level >= r.UnlockLevel then
+		if r.Teach.Mentor == "Abuela" and r.Teach.Talk and not d.recipes[id] and A.IsUnlocked(d, r) then
 			d.recipes[id] = true
-			S.Net.Notify(player, ("Recipe learned: %s %s! Find it at the grill."):format(r.Icon, r.Name), "unlock")
-			if id == "Pozole" then
-				A.Dialogue(player, Config.PozoleLesson)
-			end
+			local where = r.Station == "Drinks" and "the drinks counter" or "the grill"
+			S.Net.Notify(player, ("Recipe learned: %s %s! Find it at %s."):format(r.Icon, r.Name, where), "unlock")
+			A.Dialogue(player, Config[r.Teach.Talk])
 		end
 	end
 end
@@ -210,10 +214,10 @@ function A.UpdateObjective(player)
 	if not d then
 		return
 	end
-	teachLevelRecipes(player, d)
+	teachUnlockedRecipes(player, d)
 	local text
 	local lesson, idx = currentLesson(d)
-	if d.tutorial == 0 then
+	if not d.met then
 		text = "Talk to Abuela 👵 — she's waiting for you in the house"
 	elseif lesson then
 		local where = Config.Recipes[lesson.Recipe].Station == "Drinks" and "the drinks counter 🥛" or "the grill 🔥"
@@ -252,7 +256,7 @@ end
 -- Talking to Abuela
 ----------------------------------------------------------------------
 local function checkDish(lesson, dish)
-	if dish.Timing < lesson.MinQuality then
+	if dish.Ruined or dish.Quality < lesson.MinQuality then
 		return false, "Too burnt or too raw — that one doesn't count!"
 	end
 	for _, k in ipairs(lesson.Required or {}) do
@@ -299,8 +303,8 @@ function A.Talk(player, plot)
 	if not d then
 		return
 	end
-	local lesson, idx = currentLesson(d)
-	if d.tutorial == 0 then
+	local lesson = currentLesson(d)
+	if not d.met then
 		local first = Config.Lessons[1]
 		local lines = {
 			"¡Mijo! ¡Por fin llegaste! Welcome to my kitchen. 👵",
@@ -310,7 +314,8 @@ function A.Talk(player, plot)
 		for _, l in ipairs(first.Demo) do
 			table.insert(lines, l)
 		end
-		d.tutorial = 1
+		d.met = true
+		d.lesson = first.Id
 		d.lessonPhase = "practice"
 		S.RestaurantService.ApplyApron(player)
 		A.UpdateObjective(player)
@@ -330,7 +335,7 @@ function A.Talk(player, plot)
 		-- prove phase: taste the practice dish if you're holding it, then offer the test
 		local dish = S.CookingService.GetHand(player)
 		local lines = {}
-		if dish and dish.Recipe == lesson.Recipe then
+		if dish and dish.Done and dish.Recipe == lesson.Recipe then
 			S.CookingService.TakeHand(player)
 			local ok, reason = checkDish(lesson, dish)
 			if ok then
@@ -422,7 +427,7 @@ function A.PassLesson(player, c)
 	local plot = S.RestaurantService.GetOwnedPlot(player)
 	local nextLesson = Config.Lessons[c.Index + 1]
 	if nextLesson then
-		d.tutorial = c.Index + 1
+		d.lesson = nextLesson.Id
 		d.lessonPhase = "practice"
 		local lines = { "¡Eso es, mijo! You passed! 🎉", ("Next lesson: %s."):format(nextLesson.Title) }
 		for _, l in ipairs(nextLesson.Demo) do
@@ -433,7 +438,8 @@ function A.PassLesson(player, c)
 			A.Demonstrate(plot, nextLesson.Recipe)
 		end
 	else
-		d.tutorial = DONE
+		d.lesson = ""
+		d.graduated = true
 		d.lessonPhase = "done"
 		if plot then
 			S.RestaurantService.ApplyUnlocks(plot)

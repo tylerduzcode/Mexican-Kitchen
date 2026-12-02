@@ -3,9 +3,9 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local EVENTS = {
 	"Notify", "OpenStation", "CloseStation", "CookCancel", "Discard", "Dialogue", "AbuelaAction",
-	"ChallengeUpdate", "OpenShop", "CrewRequest", "CrewAnswer", "LeaveCrew", "Effect",
+	"ChallengeUpdate", "OpenShop", "CrewRequest", "CrewAnswer", "LeaveCrew", "Effect", "SetCookMode",
 }
-local FUNCTIONS = { "CookFinish", "ShopBuy" }
+local FUNCTIONS = { "CookAction", "CookStage", "ShopBuy" }
 
 local folder = ReplicatedStorage:FindFirstChild("AbuelaRemotes")
 if not folder then

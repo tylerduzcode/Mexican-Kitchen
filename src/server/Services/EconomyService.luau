@@ -54,10 +54,11 @@ function E.Init(registry)
 	end
 end
 
-function E.Reward(player, plot, recipeId, quality, patienceFrac, customerType)
+-- rewardMult: the cooking mode's bonus (Mastery.Modes[].Reward; 1 for Beginner)
+function E.Reward(player, plot, recipeId, quality, patienceFrac, customerType, rewardMult)
 	local r = Config.Recipes[recipeId]
 	local ctype = Config.CustomerTypes[customerType] or { TipMult = 1 }
-	local coins = r.Coins * (0.6 + 0.8 * quality / 100) * S.RestaurantService.IncomeMultiplier(plot)
+	local coins = r.Coins * (0.6 + 0.8 * quality / 100) * S.RestaurantService.IncomeMultiplier(plot) * (rewardMult or 1)
 	if customerType == "Critic" then
 		coins *= (quality >= 80) and 2 or 0.6
 	end

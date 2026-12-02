@@ -47,7 +47,7 @@ function R.IsUnlocked(plot, key)
 		return false
 	end
 	if key == "Stand" then
-		return data.tutorial >= #Config.Lessons + 2
+		return data.graduated == true
 	end
 	return data.upgrades[key] == true
 end
@@ -427,7 +427,7 @@ function R.ApplyApron(player)
 		old:Destroy()
 	end
 	local data = S.DataService.Get(player)
-	if not data or data.tutorial < 1 then
+	if not data or not data.met then
 		return
 	end
 	local torso = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")

@@ -1,6 +1,8 @@
 -- DataService: loads, caches and saves player progress.
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Config = require(ReplicatedStorage:WaitForChild("AbuelaShared"):WaitForChild("Config"))
 
 local DataService = {}
 local S
@@ -13,11 +15,14 @@ local DEFAULT = {
 	coins = 0,
 	xp = 0,
 	level = 1,
-	-- Chapter 1 progress: 0 = meet Abuela, 1..#Lessons = lesson in progress,
-	-- #Lessons+1 = graduation talk, #Lessons+2 = running your own stand
-	tutorial = 0,
+	-- Chapter 1 progress, by stable lesson Id (Config.Lessons[i].Id)
+	met = false, -- talked to Abuela the first time
+	lesson = "", -- lesson Id in progress ("" = none)
 	lessonPhase = "practice", -- "practice" | "prove"
+	graduated = false, -- finished Chapter 1: running your own stand
 	recipes = {}, -- [recipeId] = true once learned
+	mastery = {}, -- [recipeId] = good dishes cooked (Cooking/Mastery.luau)
+	cookMode = "Beginner", -- chosen difficulty / quick mode (Mastery.Modes)
 	upgrades = {},
 	aprons = { Rojo = true },
 	apron = "Rojo",
@@ -92,9 +97,24 @@ function DataService.Load(player)
 			S.Net.Notify(player, "Progress can't be saved right now (DataStore unavailable). You can still play!", "warn")
 		end)
 	end
-	data = reconcile(type(data) == "table" and data or {}, DEFAULT)
+	data = type(data) == "table" and data or {}
+	DataService.UpgradeLegacy(data)
+	data = reconcile(data, DEFAULT)
 	cache[player] = data
 	return data
+end
+
+-- Saves from before lesson Ids kept Chapter 1 progress as an index, data.tutorial
+-- (0 = meet Abuela, 1-3 = lesson, 4+ = graduated). Read it once into met / lesson /
+-- graduated. data.tutorial itself is left untouched.
+function DataService.UpgradeLegacy(data)
+	if data.met ~= nil or type(data.tutorial) ~= "number" then
+		return
+	end
+	local t = data.tutorial
+	data.met = t >= 1
+	data.graduated = t >= 4
+	data.lesson = Config.LegacyLessonOrder[t] or ""
 end
 
 function DataService.Get(player)

@@ -12,6 +12,7 @@ Config.OwnerCut = 0.25 -- share of a helper's earnings also paid to the kitchen 
 Config.SpawnMin = 6
 Config.SpawnMax = 11
 Config.PracticeWidthBonus = 1.5 -- practice runs get a wider sweet spot
+Config.CustomerRemoveChance = 0 -- chance a customer asks to leave out a removable item ("sin cebolla"); off for now
 
 function Config.XPForLevel(level: number): number
 	return 50 + (level - 1) * 30
@@ -46,68 +47,13 @@ Config.ToppingOrder = {
 }
 
 ----------------------------------------------------------------------
--- Recipes. Steps are the cooking minigames, in order.
---   Timing: stop a moving marker inside the green zone (Speed = sweeps/sec, Width = zone size 0..1)
---   Pour:   hold to fill, let go at the line (Rate = fill/sec, Width = band size)
---   Pick:   choose toppings/fillings from a pool
+-- Recipes live in Cooking/Recipes.luau (stages, stations, unlock + teach,
+-- customer order rules). Config re-exports them for everything else.
 ----------------------------------------------------------------------
-Config.Recipes = {
-	Taco = {
-		Name = "Taco de asada",
-		Icon = "🌮",
-		Station = "Grill",
-		Pool = "Taco",
-		Coins = 12,
-		XP = 22,
-		MinSeconds = 2.5,
-		Steps = {
-			{ Kind = "Timing", Id = "Tortilla", Label = "Calienta la tortilla", Hint = "Warm the corn tortilla on the comal.", Speed = 0.8, Width = 0.24 },
-			{ Kind = "Timing", Id = "Meat", Label = "Voltea la carne asada", Hint = "Flip the steak at the perfect moment.", Speed = 1.1, Width = 0.18 },
-			{ Kind = "Pick", Id = "Toppings", Label = "Ponle los toppings", Hint = "Add exactly what was ordered.", Pool = "Taco" },
-		},
-	},
-	Quesadilla = {
-		Name = "Quesadilla",
-		Icon = "🧀",
-		Station = "Grill",
-		Pool = "Quesadilla",
-		Coins = 16,
-		XP = 28,
-		MinSeconds = 2,
-		Steps = {
-			{ Kind = "Pick", Id = "Filling", Label = "Elige el relleno", Hint = "Choose the filling that was ordered.", Pool = "Quesadilla" },
-			{ Kind = "Timing", Id = "Flip", Label = "Voltea la quesadilla", Hint = "Flip it when it's golden.", Speed = 1.0, Width = 0.2 },
-		},
-	},
-	Horchata = {
-		Name = "Horchata",
-		Icon = "🥛",
-		Station = "Drinks",
-		Coins = 7,
-		XP = 12,
-		MinSeconds = 1,
-		Steps = {
-			{ Kind = "Pour", Id = "Pour", Label = "Sirve la horchata", Hint = "Hold to pour, let go at the line.", Rate = 0.5, Width = 0.14 },
-		},
-	},
-	-- Taught by Abuela after Chapter 1, once you reach UnlockLevel.
-	Pozole = {
-		Name = "Pozole rojo",
-		Icon = "🍲",
-		Station = "Grill",
-		Pool = "Pozole",
-		Coins = 22,
-		XP = 36,
-		MinSeconds = 3,
-		UnlockLevel = 4,
-		Steps = {
-			{ Kind = "Timing", Id = "Hominy", Label = "Cuece el maíz pozolero", Hint = "Stop when the hominy blooms open.", Speed = 0.9, Width = 0.2 },
-			{ Kind = "Pour", Id = "Broth", Label = "Sirve el caldo rojo", Hint = "Hold to ladle the broth, let go at the line.", Rate = 0.55, Width = 0.15 },
-			{ Kind = "Pick", Id = "Garnish", Label = "Ponle la guarnición", Hint = "Add the garnishes that were ordered.", Pool = "Pozole" },
-		},
-	},
-}
-Config.RecipeOrder = { "Taco", "Quesadilla", "Pozole", "Horchata" }
+local RecipeData = require(script.Parent:WaitForChild("Cooking"):WaitForChild("Recipes"))
+Config.Recipes = RecipeData.Recipes
+Config.RecipeOrder = RecipeData.Order
+-- Abuela's talk when she teaches pozole (Recipes.Pozole.Teach.Talk)
 Config.PozoleLesson = {
 	"¡Mijo! You're cooking like a real chef now. Time for my special: pozole rojo. 🍲",
 	"Cook the maíz pozolero until it blooms open like a flower, then ladle in the red chile broth.",
@@ -117,10 +63,12 @@ Config.PozoleLesson = {
 
 ----------------------------------------------------------------------
 -- Abuela's lessons (Chapter 1). Each lesson: Abuela demonstrates,
--- you practice once, then you prove it against the clock.
+-- you practice once, then you prove it against the clock. Lesson Ids are saved
+-- (data.lesson), so the list can grow or be reordered without breaking saves.
 ----------------------------------------------------------------------
 Config.Lessons = {
 	{
+		Id = "taco", -- stable: saved in player data
 		Recipe = "Taco",
 		Title = "Abuela's Carne Asada Tacos",
 		Count = 3,
@@ -141,6 +89,7 @@ Config.Lessons = {
 		RuleText = "Street taco = Cebolla + Cilantro + Limón + a salsa. No lechuga, cheddar or crema agria.",
 	},
 	{
+		Id = "quesadilla", -- stable: saved in player data
 		Recipe = "Quesadilla",
 		Title = "Quesadillas de Abuela",
 		Count = 2,
@@ -159,6 +108,7 @@ Config.Lessons = {
 		RuleText = "Every quesadilla needs Queso Oaxaca.",
 	},
 	{
+		Id = "horchata", -- stable: saved in player data
 		Recipe = "Horchata",
 		Title = "Horchata Fresca",
 		Count = 3,
@@ -175,6 +125,15 @@ Config.Lessons = {
 		RuleText = "Stop pouring at the line.",
 	},
 }
+
+Config.LessonById = {}
+for i, l in ipairs(Config.Lessons) do
+	Config.LessonById[l.Id] = l
+	l.Index = i
+end
+-- Saves from before lesson Ids stored the lesson as an index (data.tutorial) into this
+-- original order. Only used once per old save to find the lesson Id. Never edit.
+Config.LegacyLessonOrder = { "taco", "quesadilla", "horchata" }
 
 ----------------------------------------------------------------------
 -- Upgrades (bought at the Tienda board). Ordered by level.
