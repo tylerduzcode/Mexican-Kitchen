@@ -60,31 +60,120 @@ local function computeSteps(recipeId, ownerData, practice)
 	return out, auto
 end
 
+local function propPart(parent, size, cf, color, shape)
+	local part = Instance.new("Part")
+	part.Size = size
+	part.CFrame = cf
+	part.Color = color
+	part.Material = Enum.Material.SmoothPlastic
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.Massless = true
+	part.Anchored = false
+	if shape then
+		part.Shape = shape
+	end
+	part.Parent = parent
+	return part
+end
+
+-- Hard-shell taco de asada: a golden folded shell (two half-disc walls leaning
+-- apart over a rounded fold) stuffed with carne asada, cilantro and onion that
+-- poke out over the rim. Built once around the origin (fold on the X axis,
+-- opening up) and cloned for every held dish.
+local TACO_R, TACO_LEAN = 0.78, math.rad(20)
+local SHELL = Color3.fromRGB(240, 186, 64)
+local tacoTemplate
+
+local function tacoRimHeight(x)
+	return math.sqrt(math.max(TACO_R * TACO_R - x * x, 0)) * math.cos(TACO_LEAN)
+end
+
+local function buildTacoTemplate()
+	local m = Instance.new("Model")
+	local T = 0.08
+	local wallSize = Vector3.new(T, TACO_R * 2, TACO_R * 2)
+	local face = CFrame.Angles(0, math.rad(90), 0) -- cylinder axis -> Z, disc in XY plane
+	local ok, shell = pcall(function()
+		local holder = Instance.new("Folder")
+		holder.Parent = workspace
+		local a = propPart(holder, wallSize, CFrame.Angles(TACO_LEAN, 0, 0) * CFrame.new(0, 0, -T / 2) * face, SHELL, Enum.PartType.Cylinder)
+		local b = propPart(holder, wallSize, CFrame.Angles(-TACO_LEAN, 0, 0) * CFrame.new(0, 0, T / 2) * face, SHELL, Enum.PartType.Cylinder)
+		local fold = propPart(holder, Vector3.new(TACO_R * 1.9, 0.2, 0.2), CFrame.new(0, 0.07, 0), SHELL, Enum.PartType.Cylinder)
+		local cutter = propPart(holder, Vector3.new(4, 2, 4), CFrame.new(0, -1 - 0.03, 0), SHELL)
+		a.Anchored, b.Anchored, fold.Anchored, cutter.Anchored = true, true, true, true
+		local u = a:UnionAsync({ b, fold })
+		u.Parent = holder
+		local s = u:SubtractAsync({ cutter })
+		s.UsePartColor = true
+		s.Color = SHELL
+		s.Material = Enum.Material.SmoothPlastic
+		s.CanCollide, s.CanQuery, s.CanTouch, s.Massless, s.Anchored = false, false, false, true, false
+		s.Parent = m
+		holder:Destroy()
+		return s
+	end)
+	if not ok or not shell then
+		-- No CSG available: stack thin slices into the same half-disc walls.
+		for i = -6, 6 do
+			local x = i / 6 * (TACO_R - 0.06)
+			local h = tacoRimHeight(x)
+			for _, sgn in ipairs({ -1, 1 }) do
+				propPart(m, Vector3.new(TACO_R / 6 + 0.02, h, T),
+					CFrame.Angles(sgn * TACO_LEAN, 0, 0) * CFrame.new(x, h / 2, sgn * T / 2), SHELL)
+			end
+		end
+	end
+
+	local MEAT = { Color3.fromRGB(110, 58, 30), Color3.fromRGB(132, 74, 40), Color3.fromRGB(92, 48, 26) }
+	local CILANTRO = { Color3.fromRGB(58, 150, 52), Color3.fromRGB(82, 172, 64) }
+	local ONION = Color3.fromRGB(248, 246, 236)
+	-- packed carne underneath so the shell never looks hollow
+	propPart(m, Vector3.new(0.9, 0.26, 0.26), CFrame.new(0, 0.53, 0), MEAT[3], Enum.PartType.Cylinder)
+	local rng = Random.new(7)
+	for i = 0, 8 do
+		local x = -0.44 + i * 0.11
+		local y = tacoRimHeight(x) - 0.02 + rng:NextNumber(-0.04, 0.05)
+		local s = rng:NextNumber(0.2, 0.27)
+		propPart(m, Vector3.new(s, s * 0.85, s), CFrame.new(x, y, rng:NextNumber(-0.06, 0.06))
+			* CFrame.Angles(rng:NextNumber(-0.6, 0.6), rng:NextNumber(0, 3), rng:NextNumber(-0.6, 0.6)), MEAT[i % 3 + 1])
+	end
+	for i = 0, 10 do
+		local x = -0.55 + i * 0.11
+		local y = tacoRimHeight(x) + 0.1 + rng:NextNumber(-0.03, 0.04)
+		propPart(m, Vector3.new(0.2, 0.04, 0.13), CFrame.new(x, y, rng:NextNumber(-0.12, 0.12))
+			* CFrame.Angles(rng:NextNumber(-0.7, 0.7), rng:NextNumber(0, 3), rng:NextNumber(-0.7, 0.7)), CILANTRO[i % 2 + 1])
+	end
+	for i = 0, 6 do
+		local x = -0.45 + i * 0.15
+		local y = tacoRimHeight(x) + 0.08 + rng:NextNumber(-0.02, 0.03)
+		propPart(m, Vector3.new(0.09, 0.09, 0.09), CFrame.new(x, y, rng:NextNumber(-0.1, 0.1))
+			* CFrame.Angles(rng:NextNumber(0, 1), rng:NextNumber(0, 1), 0), ONION)
+	end
+	return m
+end
+
+local function getTacoTemplate()
+	if not tacoTemplate then
+		tacoTemplate = buildTacoTemplate()
+	end
+	return tacoTemplate
+end
+
 local function dishModel(recipeId)
 	local m = Instance.new("Model")
 	m.Name = "HeldDish"
 	local up = CFrame.Angles(0, 0, math.rad(90))
 	local function p(size, cf, color, shape)
-		local part = Instance.new("Part")
-		part.Size = size
-		part.CFrame = cf
-		part.Color = color
-		part.CanCollide = false
-		part.CanQuery = false
-		part.CanTouch = false
-		part.Massless = true
-		if shape then
-			part.Shape = shape
-		end
-		part.Parent = m
-		return part
+		return propPart(m, size, cf, color, shape)
 	end
 	p(Vector3.new(0.12, 1.8, 1.8), up, Color3.fromRGB(245, 245, 240), Enum.PartType.Cylinder)
 	if recipeId == "Taco" then
-		for _, x in ipairs({ -0.35, 0.35 }) do
-			p(Vector3.new(0.18, 0.9, 0.9), CFrame.new(x, 0.45, 0), Color3.fromRGB(236, 206, 130), Enum.PartType.Cylinder)
-			p(Vector3.new(0.3, 0.3, 0.3), CFrame.new(x, 0.86, -0.15), Color3.fromRGB(58, 140, 58), Enum.PartType.Ball)
-			p(Vector3.new(0.3, 0.3, 0.3), CFrame.new(x, 0.86, 0.15), Color3.fromRGB(112, 62, 36), Enum.PartType.Ball)
+		for _, src in ipairs(getTacoTemplate():GetChildren()) do
+			local c = src:Clone()
+			c.CFrame = CFrame.new(0, 0.06, 0) * src.CFrame
+			c.Parent = m
 		end
 	elseif recipeId == "Quesadilla" then
 		p(Vector3.new(0.25, 1.4, 1.4), CFrame.new(0, 0.15, 0) * up, Color3.fromRGB(226, 180, 90), Enum.PartType.Cylinder)
@@ -142,6 +231,7 @@ end
 
 function CS.Init(registry)
 	S = registry
+	task.spawn(getTacoTemplate)
 	for _, plot in pairs(S.RestaurantService.Plots) do
 		for _, d in ipairs(plot.Model:GetDescendants()) do
 			if d:IsA("BasePart") and d.Name == "Station" then
