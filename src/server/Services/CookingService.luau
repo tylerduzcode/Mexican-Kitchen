@@ -238,6 +238,50 @@ local function buildBurrito(m, base)
 	end
 end
 
+-- Pozole rojo: a flared clay bowl of red broth with hominy, pork, beans and
+-- a pile of fresh greens in the middle.
+local function buildPozole(m, base)
+	local CLAY = Color3.fromRGB(150, 78, 48)
+	local RIM = Color3.fromRGB(172, 94, 60)
+	-- flared bowl: stacked bands that widen toward the rim
+	for i = 0, 4 do
+		propPart(m, Vector3.new(0.13, 1.0 + i * 0.12, 1.0 + i * 0.12), base * CFrame.new(0, 0.06 + i * 0.12, 0) * UP, CLAY, Enum.PartType.Cylinder)
+	end
+	propPart(m, Vector3.new(0.09, 1.62, 1.62), base * CFrame.new(0, 0.62, 0) * UP, RIM, Enum.PartType.Cylinder)
+	local top = 0.68
+	propPart(m, Vector3.new(0.04, 1.38, 1.38), base * CFrame.new(0, top, 0) * UP, Color3.fromRGB(196, 32, 24), Enum.PartType.Cylinder)
+	local rng = Random.new(3)
+	local function at(a, r, y)
+		return base * CFrame.new(math.cos(a) * r, top + y, math.sin(a) * r)
+	end
+	-- hominy: clusters of puffy golden kernels
+	for i = 0, 3 do
+		local a = i / 4 * math.pi * 2 + 0.4
+		for k = 1, 4 do
+			propPart(m, Vector3.new(0.11, 0.11, 0.11), at(a, 0.44, 0.04) * CFrame.new(rng:NextNumber(-0.08, 0.08), rng:NextNumber(0, 0.05), rng:NextNumber(-0.08, 0.08)),
+				k % 2 == 0 and Color3.fromRGB(250, 196, 70) or Color3.fromRGB(244, 160, 48), Enum.PartType.Ball)
+		end
+	end
+	-- pork chunks
+	for i = 0, 3 do
+		local a = i / 4 * math.pi * 2 - 0.35
+		propPart(m, Vector3.new(0.15, 0.1, 0.15), at(a, 0.47, 0.03) * CFrame.Angles(rng:NextNumber(-0.3, 0.3), rng:NextNumber(0, 3), 0),
+			Color3.fromRGB(150, 84, 56))
+	end
+	-- beans
+	for i = 0, 5 do
+		local a = i / 6 * math.pi * 2 + 0.9
+		propPart(m, Vector3.new(0.09, 0.09, 0.09), at(a, rng:NextNumber(0.25, 0.58), 0.02), Color3.fromRGB(176, 58, 36), Enum.PartType.Ball)
+	end
+	-- fresh greens piled in the middle
+	for i = 0, 7 do
+		local a = i / 8 * math.pi * 2
+		local g = i % 2 == 0 and Color3.fromRGB(46, 156, 56) or Color3.fromRGB(30, 112, 40)
+		propPart(m, Vector3.new(0.14, 0.04, 0.3), at(a, 0.12, 0.1) * CFrame.Angles(0, -a, 0) * CFrame.Angles(0, 0, math.rad(-35)), g)
+	end
+	propPart(m, Vector3.new(0.16, 0.16, 0.16), at(0, 0, 0.16) * CFrame.Angles(0.5, 0.7, 0), Color3.fromRGB(70, 176, 70))
+end
+
 local function dishModel(recipeId)
 	local m = Instance.new("Model")
 	m.Name = "HeldDish"
@@ -251,6 +295,10 @@ local function dishModel(recipeId)
 		return m
 	elseif recipeId == "Burrito" then
 		buildBurrito(m, CFrame.new(0, -0.35, 0))
+		m.WorldPivot = CFrame.new()
+		return m
+	elseif recipeId == "Pozole" then
+		buildPozole(m, CFrame.new())
 		m.WorldPivot = CFrame.new()
 		return m
 	end
