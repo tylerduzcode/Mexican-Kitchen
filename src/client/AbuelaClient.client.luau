@@ -562,7 +562,7 @@ local function showPicker(c, recipes)
 		local b = new("TextButton", { Text = "", Size = UDim2.fromOffset(160, 166), BackgroundColor3 = r.Locked and Color3.fromRGB(225, 215, 205) or T.white, AutoButtonColor = not r.Locked, Parent = row }, { corner(14), stroke(T.ink, 2) })
 		label({ Text = r.Icon, TextSize = 56, Size = UDim2.new(1, 0, 0, 80), Position = UDim2.fromOffset(0, 8), Parent = b })
 		label({ Text = r.Name, Font = TITLE, TextSize = 18, Position = UDim2.fromOffset(6, 92), Size = UDim2.new(1, -12, 0, 24), TextWrapped = true, Parent = b })
-		local sub = r.Locked and "🔒 Learn it from Abuela" or (r.Practice and "👵 Practice ▶" or "Cocinar ▶")
+		local sub = r.Locked and (r.UnlockLevel and ("🔒 Nivel " .. r.UnlockLevel .. ": Abuela teaches it") or "🔒 Learn it from Abuela") or (r.Practice and "👵 Practice ▶" or "Cocinar ▶")
 		label({ Text = sub, Font = BOLD, TextSize = 13, TextColor3 = r.Locked and T.sub or T.green, Position = UDim2.fromOffset(6, 126), Size = UDim2.new(1, -12, 0, 30), TextWrapped = true, Parent = b })
 		if not r.Locked then
 			b.Activated:Connect(function()

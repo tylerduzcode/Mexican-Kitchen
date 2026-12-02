@@ -32,11 +32,16 @@ Config.Toppings = {
 	Hongos = { Name = "Hongos", Color = Color3.fromRGB(150, 120, 90) },
 	Flor = { Name = "Flor de calabaza", Color = Color3.fromRGB(250, 170, 30) },
 	Chicharron = { Name = "Chicharrón prensado", Color = Color3.fromRGB(170, 100, 60) },
+	Rabano = { Name = "Rábano", Color = Color3.fromRGB(222, 60, 96) },
+	Oregano = { Name = "Orégano", Color = Color3.fromRGB(112, 132, 62) },
+	ChilePiquin = { Name = "Chile piquín", Color = Color3.fromRGB(190, 40, 20) },
+	Tostada = { Name = "Tostada", Color = Color3.fromRGB(232, 190, 110) },
 }
 
 Config.ToppingOrder = {
 	Taco = { "Onion", "Cilantro", "SalsaRoja", "SalsaVerde", "Lime", "Lettuce", "Cheddar", "SourCream" },
 	Quesadilla = { "Queso", "Hongos", "Flor", "Chicharron" },
+	Pozole = { "Lettuce", "Rabano", "Onion", "Oregano", "Lime", "ChilePiquin", "Tostada" },
 }
 
 ----------------------------------------------------------------------
@@ -84,8 +89,30 @@ Config.Recipes = {
 			{ Kind = "Pour", Id = "Pour", Label = "Sirve la horchata", Hint = "Hold to pour, let go at the line.", Rate = 0.5, Width = 0.14 },
 		},
 	},
+	-- Taught by Abuela after Chapter 1, once you reach UnlockLevel.
+	Pozole = {
+		Name = "Pozole rojo",
+		Icon = "🍲",
+		Station = "Grill",
+		Pool = "Pozole",
+		Coins = 22,
+		XP = 36,
+		MinSeconds = 3,
+		UnlockLevel = 4,
+		Steps = {
+			{ Kind = "Timing", Id = "Hominy", Label = "Cuece el maíz pozolero", Hint = "Stop when the hominy blooms open.", Speed = 0.9, Width = 0.2 },
+			{ Kind = "Pour", Id = "Broth", Label = "Sirve el caldo rojo", Hint = "Hold to ladle the broth, let go at the line.", Rate = 0.55, Width = 0.15 },
+			{ Kind = "Pick", Id = "Garnish", Label = "Ponle la guarnición", Hint = "Add the garnishes that were ordered.", Pool = "Pozole" },
+		},
+	},
 }
-Config.RecipeOrder = { "Taco", "Quesadilla", "Horchata" }
+Config.RecipeOrder = { "Taco", "Quesadilla", "Pozole", "Horchata" }
+Config.PozoleLesson = {
+	"¡Mijo! You're cooking like a real chef now. Time for my special: pozole rojo. 🍲",
+	"Cook the maíz pozolero until it blooms open like a flower, then ladle in the red chile broth.",
+	"On top: lechuga, rábano, cebolla, orégano and a squeeze of limón — whatever the customer asks for. Some like chile piquín or a tostada on the side.",
+	"Pozole is for celebrations, so make every bowl count! You'll find it at the grill. ❤️",
+}
 
 ----------------------------------------------------------------------
 -- Abuela's lessons (Chapter 1). Each lesson: Abuela demonstrates,
@@ -247,6 +274,7 @@ Config.AbuelaTips = {
 	"Hard-shell tacos with lettuce and cheddar are a Tex-Mex tradition. Different family, same love for tacos!",
 	"Never rush the comal, mijo. Good food takes love... and a little speed when it's busy.",
 	"I'm so proud of you. Your abuelo would have loved your tacos.",
+	"Pozole is a celebration soup — we make it for Independence Day and New Year's.",
 }
 
 return Config

@@ -46,6 +46,13 @@ local function makeItem(recipeId, american)
 		if f ~= "Queso" and rng:NextNumber() < 0.5 then
 			table.insert(list, "Queso")
 		end
+	elseif recipeId == "Pozole" then
+		list = { "Lettuce", "Rabano" }
+		for _, extra in ipairs({ { "Onion", 0.6 }, { "Oregano", 0.5 }, { "Lime", 0.5 }, { "ChilePiquin", 0.3 }, { "Tostada", 0.3 } }) do
+			if rng:NextNumber() < extra[2] then
+				table.insert(list, extra[1])
+			end
+		end
 	end
 	local set = {}
 	for _, k in ipairs(list) do
@@ -56,7 +63,7 @@ end
 
 local function generateOrder(data, ctype, american)
 	local mains = {}
-	for _, id in ipairs({ "Taco", "Quesadilla" }) do
+	for _, id in ipairs({ "Taco", "Quesadilla", "Pozole" }) do
 		if data.recipes[id] then
 			table.insert(mains, id)
 		end

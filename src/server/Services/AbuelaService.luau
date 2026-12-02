@@ -188,11 +188,29 @@ end
 ----------------------------------------------------------------------
 -- Objectives
 ----------------------------------------------------------------------
+-- After Chapter 1, Abuela teaches level-gated recipes (like pozole) as you level up.
+local function teachLevelRecipes(player, d)
+	if d.tutorial < DONE then
+		return
+	end
+	for _, id in ipairs(Config.RecipeOrder) do
+		local r = Config.Recipes[id]
+		if r.UnlockLevel and not d.recipes[id] and d.level >= r.UnlockLevel then
+			d.recipes[id] = true
+			S.Net.Notify(player, ("Recipe learned: %s %s! Find it at the grill."):format(r.Icon, r.Name), "unlock")
+			if id == "Pozole" then
+				A.Dialogue(player, Config.PozoleLesson)
+			end
+		end
+	end
+end
+
 function A.UpdateObjective(player)
 	local d = getData(player)
 	if not d then
 		return
 	end
+	teachLevelRecipes(player, d)
 	local text
 	local lesson, idx = currentLesson(d)
 	if d.tutorial == 0 then

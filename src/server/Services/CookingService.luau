@@ -452,6 +452,7 @@ function CS.Open(player, station)
 			local steps = computeSteps(id, ownerData, practice and not challenge)
 			table.insert(recipes, {
 				Id = id, Name = r.Name, Icon = r.Icon, Locked = not allowed, Practice = practice and not challenge, Steps = steps,
+				UnlockLevel = r.UnlockLevel,
 			})
 		end
 	end
