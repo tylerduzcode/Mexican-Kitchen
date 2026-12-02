@@ -1,0 +1,24 @@
+{
+  "name": "AbuelasKitchen",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "AbuelaShared": {
+        "$className": "Folder",
+        "Config": { "$path": "src/shared/Config.luau" }
+      }
+    },
+    "ServerScriptService": {
+      "AbuelaServer": {
+        "$className": "Folder",
+        "Main": { "$path": "src/server/Main.server.luau" },
+        "Services": { "$path": "src/server/Services" }
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "AbuelaClient": { "$path": "src/client/AbuelaClient.client.luau" }
+      }
+    }
+  }
+}

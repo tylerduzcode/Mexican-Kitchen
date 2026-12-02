@@ -1,0 +1,42 @@
+# Abuela's Kitchen
+
+A cozy, funny Roblox cooking game about learning to cook authentic Mexican food from Abuela,
+then running your own taco stand with friends.
+
+## First playable version
+
+- **Abuela's kitchen.** You spawn inside her house on your own plot.
+- **Chapter 1: Learning from Abuela.** Three lessons (Tacos, Quesadillas, Horchata), each one:
+  *Abuela demonstrates → you practice → you prove it* in a timed test with a quality bar
+  (e.g. 3 tacos in 90 s with onion, cilantro, lime and salsa → recipe + 💰100).
+- **Cooking minigames.** Timing bars (tortilla, meat, flip), topping picks and a pour meter, scored 0–100.
+- **Your first food stand.** Unlocks when you graduate; customers walk up and order.
+- **Customers.** Regulars, impatient ones and food critics, each with patience, tips and lines.
+- **Money, XP and upgrades.** Better grill, tortilla press, extra tables, papel picado, macetas,
+  vitrolero, plus aprons.
+- **Saving.** DataStore `AbuelasKitchen_v1`.
+- **Co-op.** Friends join your crew at your gate automatically; anyone else asks and you accept.
+  Helpers earn rewards and give the owner a cut and bonus tips.
+
+Abuela stays around after the tutorial with tips and food facts.
+
+## Layout
+
+| Path | Studio location |
+|---|---|
+| `src/shared/Config.luau` | `ReplicatedStorage.AbuelaShared.Config` (all tuning: recipes, lessons, upgrades, prices) |
+| `src/server/Main.server.luau` | `ServerScriptService.AbuelaServer.Main` |
+| `src/server/Services/*.luau` | `ServerScriptService.AbuelaServer.Services` |
+| `src/client/AbuelaClient.client.luau` | `StarterPlayer.StarterPlayerScripts.AbuelaClient` |
+| `tools/BuildWorld.luau` | Run once in the Studio command bar to (re)build the plots and the city |
+
+The server is authoritative: it owns cooking sessions, validates scores and toppings, and
+computes every reward and purchase.
+
+## Setup
+
+1. Open the place in Studio and run `tools/BuildWorld.luau` in the command bar (it rebuilds
+   `Workspace.Plots` and `Workspace.City`, a Mexico City–inspired downtown).
+2. Sync the scripts with [Rojo](https://rojo.space) (`rojo serve`) or copy them in using the table above.
+3. For saving to work in Studio: **Game Settings → Security → Enable Studio Access to API Services**.
+4. Press Play.
