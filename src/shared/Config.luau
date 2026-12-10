@@ -6,7 +6,6 @@ local Config = {}
 
 Config.MaxLevel = 50
 Config.StandBonus = 0.25 -- extra income once the street stand is open
-Config.DecorTipBonus = 0.05 -- each decoration upgrade adds this much to tips
 Config.CoopTipBonus = 0.10 -- extra tip when a crew member serves
 Config.OwnerCut = 0.25 -- share of a helper's earnings also paid to the kitchen owner
 Config.SpawnMin = 6
@@ -136,17 +135,104 @@ end
 Config.LegacyLessonOrder = { "taco", "quesadilla", "horchata" }
 
 ----------------------------------------------------------------------
--- Upgrades (bought at the Tienda board). Ordered by level.
+-- Progression loop: cook → earn → buy something NEW → cook more and earn more.
+-- Early items are cheap so every early dish pays for one or two of them.
 ----------------------------------------------------------------------
-Config.Upgrades = {
-	{ Id = "BetterGrill", Name = "Parrilla mejorada", Desc = "Bigger sweet spot and a slower flip timer on every grill.", Cost = 60, Level = 1 },
-	{ Id = "ExtraTable1", Name = "Mesa extra", Desc = "One more table means one more customer at a time.", Cost = 120, Level = 2 },
-	{ Id = "PapelPicado", Name = "Papel picado", Desc = "Festive decorations. Customers tip 5% more.", Cost = 90, Level = 2 },
-	{ Id = "TortillaPress", Name = "Prensa de tortillas", Desc = "Perfect tortillas every time. Skips the tortilla step.", Cost = 180, Level = 3 },
-	{ Id = "ExtraTable2", Name = "Otra mesa más", Desc = "A fourth table for the lunch rush.", Cost = 260, Level = 4 },
-	{ Id = "Macetas", Name = "Macetas", Desc = "Potted plants and flowers. Customers tip 5% more.", Cost = 150, Level = 4 },
-	{ Id = "Vitrolero", Name = "Vitrolero grande", Desc = "A big drink jar: wider pour line and faster pouring.", Cost = 200, Level = 5 },
+
+-- Abuela pays for every lesson dish, so the first minutes always earn something.
+Config.LessonPay = {
+	Practice = { Coins = 20, XP = 10 }, -- your practice dish is done
+	Taste = { Coins = 15, XP = 0 }, -- Abuela tastes it (once per lesson)
+	TestDish = { Coins = 10, XP = 5 }, -- every dish that counts in a timed test
 }
+
+-- Tip jar (Alcancía upgrades): coins per minute while someone works the kitchen.
+Config.TipJar = {
+	Rate = 8, Cap = 60, -- Alcancia
+	BigRate = 20, BigCap = 200, -- AlcanciaGrande
+}
+
+-- Upgrades (Tienda). Ids are saved (data.upgrades), so never rename one.
+--   Category   Cocina | Comedor | Puesto | Mascotas (which Tienda section)
+--   Requires   another upgrade you must own first
+--   NeedsStand only once your street stand is open (after Abuela's lessons)
+--   Tips / Patience / Spawn   kitchen bonuses: +tips, +customer patience,
+--              customers arrive faster (all fractions, they add up)
+-- Minigame effects live in Cooking/Stations.luau (UpgradeEffects); auto steps
+-- on the recipe stage (AutoWith).
+Config.UpgradeCategories = {
+	{ Id = "Cocina", Name = "🍳 Cocina", Desc = "Tools that make cooking easier" },
+	{ Id = "Comedor", Name = "🪑 Comedor", Desc = "Make customers happier" },
+	{ Id = "Puesto", Name = "🌮 Puesto", Desc = "New ways to earn and new customers" },
+	{ Id = "Mascotas", Name = "🐾 Mascotas", Desc = "Room for more pets" },
+}
+Config.Upgrades = {
+	-- Cocina
+	{ Id = "Espatula", Category = "Cocina", Name = "Espátula de acero", Desc = "Flip like a pro: the green zone on every timing bar is 10% bigger.", Cost = 15, Level = 1 },
+	{ Id = "BetterGrill", Category = "Cocina", Name = "Parrilla mejorada", Desc = "Bigger sweet spot and a slower flip timer on every grill.", Cost = 30, Level = 1 },
+	{ Id = "Vitrolero", Category = "Cocina", Name = "Vitrolero grande", Desc = "A big drink jar: wider pour line and faster pouring.", Cost = 80, Level = 2 },
+	{ Id = "TortillaPress", Category = "Cocina", Name = "Prensa de tortillas", Desc = "Perfect tortillas every time. Skips the tortilla step.", Cost = 150, Level = 3 },
+	{ Id = "ComalExtra", Category = "Cocina", Name = "Comal extra", Desc = "Every grill holds one more dish, so you can keep food warm while you serve.", Cost = 220, Level = 4 },
+	-- Comedor
+	{ Id = "Sillas", Category = "Comedor", Name = "Sillas de colores", Desc = "Chairs at every table. Customers wait 10% longer.", Cost = 25, Level = 1, Patience = 0.10 },
+	{ Id = "PapelPicado", Category = "Comedor", Name = "Papel picado", Desc = "Festive decorations. Customers tip 5% more.", Cost = 45, Level = 1, Tips = 0.05 },
+	{ Id = "ExtraTable1", Category = "Comedor", Name = "Mesa extra", Desc = "One more table: one more customer at a time, and they come 10% faster.", Cost = 70, Level = 2, Spawn = 0.10 },
+	{ Id = "Macetas", Category = "Comedor", Name = "Macetas", Desc = "Potted plants and flowers. Customers tip 5% more.", Cost = 110, Level = 3, Tips = 0.05 },
+	{ Id = "ExtraTable2", Category = "Comedor", Name = "Otra mesa más", Desc = "A fourth table for the lunch rush. Customers come 10% faster.", Cost = 200, Level = 4, Spawn = 0.10 },
+	{ Id = "Luces", Category = "Comedor", Name = "Luces de fiesta", Desc = "Strings of lights over the patio. Customers wait 15% longer.", Cost = 320, Level = 5, Patience = 0.15 },
+	{ Id = "Pinata", Category = "Comedor", Name = "Piñata", Desc = "A star piñata over the patio. Customers tip 10% more.", Cost = 450, Level = 6, Tips = 0.10 },
+	{ Id = "Mariachi", Category = "Comedor", Name = "Mariachi", Desc = "A mariachi plays for your customers: +10% tips and they wait 10% longer.", Cost = 900, Level = 8, Tips = 0.10, Patience = 0.10 },
+	-- Puesto
+	{ Id = "Alcancia", Category = "Puesto", Name = "Alcancía de propinas", Desc = "A tip jar on your stand fills up while you work. Press E on it to collect.", Cost = 60, Level = 2, NeedsStand = true },
+	{ Id = "Letrero", Category = "Puesto", Name = "Letrero luminoso", Desc = "A glowing ¡ABIERTO! sign. Customers arrive 15% faster.", Cost = 130, Level = 3, NeedsStand = true, Spawn = 0.15 },
+	{ Id = "MesaFamiliar", Category = "Puesto", Name = "Mesa familiar", Desc = "Families start visiting: they order 3 dishes and pay 25% more.", Cost = 350, Level = 5, NeedsStand = true },
+	{ Id = "AlcanciaGrande", Category = "Puesto", Name = "Alcancía grande", Desc = "The tip jar fills 2.5× faster and holds up to 200 💰.", Cost = 400, Level = 6, Requires = "Alcancia" },
+	{ Id = "GuiaTuristica", Category = "Puesto", Name = "Guía turística", Desc = "Tourists start visiting! They order Tex-Mex tacos and tip double.", Cost = 600, Level = 7, NeedsStand = true },
+	-- Mascotas
+	{ Id = "CasitaMascotas", Category = "Mascotas", Name = "Casita para mascotas", Desc = "Bring 2 pets at once. Their bonuses add up.", Cost = 350, Level = 5 },
+}
+Config.UpgradeById = {}
+for _, u in ipairs(Config.Upgrades) do
+	Config.UpgradeById[u.Id] = u
+end
+
+-- Pets follow you around and boost what YOU earn from customers.
+-- Ids are saved (data.pets / data.petsOn). Bonus: Coins / Tips / XP fractions.
+Config.Pets = {
+	{ Id = "Chihuahua", Name = "Chispa la chihuahua", Desc = "Tiny, loud and lucky. +10% tips.", Cost = 40, Level = 1, Bonus = { Tips = 0.10 }, Color = Color3.fromRGB(214, 164, 108) },
+	{ Id = "Gato", Name = "Michi el gato", Desc = "Naps on the warm comal. +10% XP.", Cost = 120, Level = 2, Bonus = { XP = 0.10 }, Color = Color3.fromRGB(240, 150, 60) },
+	{ Id = "Xolo", Name = "Xólotl el xoloitzcuintle", Desc = "Mexico's ancient hairless dog. +10% coins.", Cost = 300, Level = 4, Bonus = { Coins = 0.10 }, Color = Color3.fromRGB(70, 66, 72) },
+	{ Id = "Guacamaya", Name = "Paquito la guacamaya", Desc = "A chatty scarlet macaw. +15% tips and +5% XP.", Cost = 650, Level = 6, Bonus = { Tips = 0.15, XP = 0.05 }, Color = Color3.fromRGB(214, 36, 40) },
+	{ Id = "Ajolote", Name = "Ajolotito", Desc = "A rare axolotl from Xochimilco, floating in its bubble. +20% coins and +10% XP.", Cost = 1500, Level = 9, Bonus = { Coins = 0.20, XP = 0.10 }, Color = Color3.fromRGB(250, 160, 190) },
+}
+Config.PetById = {}
+for _, p in ipairs(Config.Pets) do
+	Config.PetById[p.Id] = p
+end
+Config.PetSlots = 1 -- +1 with CasitaMascotas
+
+-- Metas: goals with coin rewards, claimed in the Tienda. Ids are saved (data.metas =
+-- tiers claimed). Stat = a counter in data.stats (recipe ids count dishes cooked);
+-- Calc = upgrades | pets | level. Goals and Rewards line up tier by tier.
+Config.Metas = {
+	{ Id = "served", Name = "Clientes felices", Desc = "Serve customers", Stat = "served", Goals = { 5, 25, 100, 250, 600, 1500 }, Rewards = { 30, 90, 250, 500, 1000, 2000 } },
+	{ Id = "cooked", Name = "Manos a la obra", Desc = "Cook dishes", Stat = "cooked", Goals = { 10, 50, 150, 400, 1000 }, Rewards = { 25, 80, 200, 450, 900 } },
+	{ Id = "perfect", Name = "¡Perfecto!", Desc = "Cook dishes at 90% or better", Stat = "perfect", Goals = { 3, 15, 50, 150, 400 }, Rewards = { 30, 100, 250, 500, 1000 } },
+	{ Id = "tacos", Name = "Taquero", Desc = "Cook tacos", Stat = "Taco", Goals = { 10, 50, 200, 500 }, Rewards = { 30, 120, 350, 800 } },
+	{ Id = "quesadillas", Name = "Rey de la quesadilla", Desc = "Cook quesadillas", Stat = "Quesadilla", Goals = { 10, 50, 200 }, Rewards = { 30, 120, 350 } },
+	{ Id = "horchata", Name = "Aguas frescas", Desc = "Pour horchatas", Stat = "Horchata", Goals = { 10, 50, 200 }, Rewards = { 30, 120, 350 } },
+	{ Id = "pozole", Name = "Día de fiesta", Desc = "Cook pozole", Stat = "Pozole", Goals = { 5, 25, 100 }, Rewards = { 50, 150, 400 } },
+	{ Id = "critics", Name = "Cinco chiles", Desc = "Impress food critics (80% or better)", Stat = "critics", Goals = { 1, 5, 20, 50 }, Rewards = { 60, 200, 500, 1000 } },
+	{ Id = "families", Name = "Para toda la familia", Desc = "Serve a family their whole order", Stat = "families", Goals = { 1, 10, 40, 100 }, Rewards = { 80, 250, 600, 1200 } },
+	{ Id = "jar", Name = "Alcancía llena", Desc = "Collect coins from your tip jar", Stat = "jar", Goals = { 100, 500, 2000, 8000 }, Rewards = { 40, 150, 400, 1000 } },
+	{ Id = "upgrades", Name = "Mi cocina", Desc = "Own upgrades", Calc = "upgrades", Goals = { 3, 8, 13, 19 }, Rewards = { 40, 150, 400, 1000 } },
+	{ Id = "pets", Name = "Amigos peludos", Desc = "Adopt pets", Calc = "pets", Goals = { 1, 3, 5 }, Rewards = { 30, 200, 800 } },
+	{ Id = "level", Name = "Chef en ascenso", Desc = "Reach level", Calc = "level", Goals = { 3, 5, 8, 12, 20 }, Rewards = { 50, 150, 400, 800, 1500 } },
+}
+Config.MetaById = {}
+for _, m in ipairs(Config.Metas) do
+	Config.MetaById[m.Id] = m
+end
 
 Config.Aprons = {
 	{ Id = "Rojo", Name = "Rojo de Abuela", Color = Color3.fromRGB(200, 40, 45), Trim = Color3.fromRGB(255, 255, 255), Cost = 0, Level = 1 },
@@ -188,6 +274,9 @@ Config.CustomerTypes = {
 	Regular = { Label = "", Patience = 80, TipMult = 1, Weight = 70, MinLevel = 1 },
 	Impatient = { Label = "Impaciente 😤", Patience = 45, TipMult = 1.4, Weight = 20, MinLevel = 2 },
 	Critic = { Label = "Crítica 📝", Patience = 100, TipMult = 1, Weight = 10, MinLevel = 3 },
+	-- Unlocked by Puesto upgrades (Requires). Items = dishes ordered; PayMult = coin bonus.
+	Family = { Label = "Familia 👨‍👩‍👧", Patience = 130, TipMult = 1.2, Weight = 15, MinLevel = 1, Requires = "MesaFamiliar", Items = 3, PayMult = 1.25 },
+	Tourist = { Label = "Turista 📸", Patience = 90, TipMult = 2, Weight = 15, MinLevel = 1, Requires = "GuiaTuristica", American = true },
 }
 
 Config.CustomerNames = {

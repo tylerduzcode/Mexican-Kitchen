@@ -36,6 +36,11 @@ function P.Refresh(player)
 		ls.Coins.Value = data.coins
 		ls.Level.Value = data.level
 	end
+	S.EconomyService.RefreshReady(player, data)
+	if data.graduated then
+		-- the objective points at the next purchase, so it follows your coins
+		S.AbuelaService.UpdateObjective(player)
+	end
 end
 
 function P.AddCoins(player, amount)
@@ -69,10 +74,16 @@ function P.AddXP(player, amount)
 		data.level += 1
 		leveled = true
 		S.Net.Fire("Effect", player, "LevelUp", data.level)
-		for _, u in ipairs(Config.Upgrades) do
-			if u.Level == data.level then
-				S.Net.Notify(player, "New in the Tienda: " .. u.Name .. "!", "unlock")
+		local new = {}
+		for _, list in ipairs({ Config.Upgrades, Config.Pets }) do
+			for _, it in ipairs(list) do
+				if it.Level == data.level then
+					table.insert(new, it.Name)
+				end
 			end
+		end
+		if #new > 0 then
+			S.Net.Notify(player, "New in the Tienda: " .. table.concat(new, ", ") .. "!", "unlock")
 		end
 	end
 	P.Refresh(player)

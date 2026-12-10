@@ -91,7 +91,17 @@ local function generateOrder(data, ctype, american)
 		return makeItem(pick(mains))
 	end
 	local items = { main() }
-	if ctype ~= "Critic" and rng:NextNumber() < 0.45 then
+	local def = Config.CustomerTypes[ctype]
+	if def and def.Items then
+		-- a family: one drink if you make drinks, the rest mains
+		for i = 2, def.Items do
+			if i == def.Items and #drinks > 0 then
+				table.insert(items, makeItem(pick(drinks)))
+			else
+				table.insert(items, main())
+			end
+		end
+	elseif ctype ~= "Critic" and rng:NextNumber() < 0.45 then
 		if #drinks > 0 and rng:NextNumber() < 0.65 then
 			table.insert(items, makeItem(pick(drinks)))
 		else
@@ -101,10 +111,11 @@ local function generateOrder(data, ctype, american)
 	return items
 end
 
-local function chooseType(level)
+-- Customer types this kitchen can get: by level, and some need an upgrade (Requires).
+local function chooseType(data)
 	local total, options = 0, {}
 	for id, def in pairs(Config.CustomerTypes) do
-		if def.Weight > 0 and level >= def.MinLevel then
+		if def.Weight > 0 and data.level >= def.MinLevel and (not def.Requires or data.upgrades[def.Requires]) then
 			total += def.Weight
 			table.insert(options, { id, def.Weight })
 		end
@@ -188,15 +199,16 @@ end
 local function buildGui(c, model)
 	local head = model:FindFirstChild("Head") or model.PrimaryPart
 	local def = Config.CustomerTypes[c.Type]
+	local extra = math.max(0, #c.Items - 2) * 30 -- room for bigger (family) orders
 	local bb = Instance.new("BillboardGui")
 	bb.Name = "OrderGui"
-	bb.Size = UDim2.fromOffset(250, 130)
+	bb.Size = UDim2.fromOffset(250, 130 + extra)
 	bb.StudsOffset = Vector3.new(0, 3.6, 0)
 	bb.MaxDistance = 75
 	bb.LightInfluence = 0
 	bb.Adornee = head
 	local frame = Instance.new("Frame")
-	frame.Size = UDim2.new(1, 0, 0, 100)
+	frame.Size = UDim2.new(1, 0, 0, 100 + extra)
 	frame.BackgroundColor3 = Color3.fromRGB(255, 248, 235)
 	frame.BackgroundTransparency = 0.05
 	frame.Parent = bb
@@ -214,7 +226,7 @@ local function buildGui(c, model)
 		Text = c.Name .. (label ~= "" and ("  ·  " .. label) or ""),
 	})
 	local order = newLabel(frame, {
-		Position = UDim2.fromOffset(8, 25), Size = UDim2.new(1, -16, 0, 56), Font = Enum.Font.GothamBold, TextSize = 13,
+		Position = UDim2.fromOffset(8, 25), Size = UDim2.new(1, -16, 0, 56 + extra), Font = Enum.Font.GothamBold, TextSize = 13,
 		TextWrapped = true, RichText = true, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
 	})
 	local bar = Instance.new("Frame")
@@ -229,7 +241,7 @@ local function buildGui(c, model)
 	fill.Parent = bar
 	Instance.new("UICorner").Parent = fill
 	local speech = newLabel(bb, {
-		Position = UDim2.fromOffset(0, 104), Size = UDim2.new(1, 0, 0, 24), Font = Enum.Font.FredokaOne, TextSize = 17,
+		Position = UDim2.fromOffset(0, 104 + extra), Size = UDim2.new(1, 0, 0, 24), Font = Enum.Font.FredokaOne, TextSize = 17,
 		TextColor3 = Color3.new(1, 1, 1), TextStrokeTransparency = 0.2, TextWrapped = true, Text = "",
 	})
 	bb.Parent = head
@@ -275,6 +287,8 @@ function CS.SpawnCustomer(plot, opts)
 	nextId += 1
 	local ctype = opts.Type or "Regular"
 	local def = Config.CustomerTypes[ctype]
+	local patience = def.Patience * (1 + S.RestaurantService.PatienceBonus(plot))
+	opts.American = opts.American or def.American == true
 	local c = {
 		Id = nextId,
 		Plot = plot,
@@ -282,8 +296,8 @@ function CS.SpawnCustomer(plot, opts)
 		Type = ctype,
 		Name = opts.American and pick(Config.AmericanNames) or pick(Config.CustomerNames),
 		Items = generateOrder(data, ctype, opts.American),
-		MaxPatience = def.Patience,
-		Patience = def.Patience,
+		MaxPatience = patience,
+		Patience = patience,
 		Arrived = false,
 	}
 	table.insert(plot.Customers, c)
@@ -379,6 +393,9 @@ function CS.Serve(player, c)
 	local pdata = S.DataService.Get(player)
 	if pdata then
 		pdata.stats.served += 1
+		if c.Type == "Critic" and quality >= 80 then
+			pdata.stats.critics += 1
+		end
 	end
 	if c.Type == "Critic" then
 		say(c, quality >= 80 and pick(Config.Lines.CriticGood) or pick(Config.Lines.CriticBad), 5)
@@ -398,6 +415,11 @@ function CS.Serve(player, c)
 			return
 		end
 	end
+	if c.Type == "Family" and pdata then
+		pdata.stats.families += 1
+		S.Net.Notify(player, "¡La familia está feliz! 👨‍👩‍👧", "success")
+	end
+	S.ProgressionService.Refresh(player)
 	c.Satisfied = true
 	if c.Gui then
 		c.Gui.Bar.Visible = false
@@ -491,15 +513,8 @@ function CS.TickPlot(plot, now, dt)
 	if paused or now < plot.NextSpawn or not S.RestaurantService.IsUnlocked(plot, "Stand") then
 		return
 	end
-	local mult = 1
-	if data.upgrades.ExtraTable1 then
-		mult -= 0.1
-	end
-	if data.upgrades.ExtraTable2 then
-		mult -= 0.1
-	end
-	plot.NextSpawn = now + rng:NextNumber(Config.SpawnMin, Config.SpawnMax) * mult
-	local ctype = chooseType(data.level)
+	plot.NextSpawn = now + rng:NextNumber(Config.SpawnMin, Config.SpawnMax) * S.RestaurantService.SpawnMultiplier(plot)
+	local ctype = chooseType(data)
 	CS.SpawnCustomer(plot, { Type = ctype, American = ctype == "Regular" and rng:NextNumber() < 0.15 })
 end
 

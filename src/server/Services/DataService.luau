@@ -30,7 +30,11 @@ local DEFAULT = {
 	hat = "None",
 	jerseys = { None = true },
 	jersey = "None",
-	stats = { served = 0, cooked = 0 },
+	pets = {}, -- [petId] = true once adopted (Config.Pets)
+	petsOn = {}, -- pet Ids following you, at most Config.PetSlots (+1 with CasitaMascotas)
+	metas = {}, -- [metaId] = tiers claimed (Config.Metas)
+	tasted = "", -- lesson Id whose practice dish Abuela already paid for
+	stats = { served = 0, cooked = 0, perfect = 0, critics = 0, families = 0, jar = 0 },
 }
 
 local function copy(t)

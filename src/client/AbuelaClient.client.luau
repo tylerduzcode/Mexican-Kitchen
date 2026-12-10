@@ -901,32 +901,69 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 ----------------------------------------------------------------------
--- Shop
+-- Shop: Mejoras (by category) · Mascotas · Metas · Ropa
 ----------------------------------------------------------------------
 local shop = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.52), Size = UDim2.fromOffset(620, 440), BackgroundColor3 = T.cream, Visible = false, Parent = gui }, { corner(18), stroke(T.ink, 3) })
 addScale(shop)
 label({ Text = "🛒 La Tienda", Font = TITLE, TextSize = 28, Position = UDim2.fromOffset(18, 12), Size = UDim2.new(0.5, 0, 0, 32), TextXAlignment = LEFT, Parent = shop })
 local shopCoins = label({ Text = "💰 0", Font = TITLE, TextSize = 22, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -64, 0, 14), Size = UDim2.fromOffset(160, 30), TextXAlignment = Enum.TextXAlignment.Right, Parent = shop })
 local shopClose = button({ Text = "X", TextSize = 20, BackgroundColor3 = T.dark, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 12), Size = UDim2.fromOffset(38, 38), Parent = shop })
-local tabUp = button({ Text = "Mejoras", TextSize = 17, Position = UDim2.fromOffset(18, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
-local tabAp = button({ Text = "Mandiles", TextSize = 17, Position = UDim2.fromOffset(156, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
-local tabHat = button({ Text = "Sombreros", TextSize = 17, Position = UDim2.fromOffset(294, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
-local tabJer = button({ Text = "Camisetas", TextSize = 17, Position = UDim2.fromOffset(432, 54), Size = UDim2.fromOffset(130, 36), Parent = shop })
--- wearable tabs: which shop list they show, the buy kind, and a fallback description
-local WEAR_TABS = {
-	Aprons = { Kind = "Apron", Desc = "A fresh new apron." },
-	Hats = { Kind = "Hat", Desc = "A new hat." },
-	Jerseys = { Kind = "Jersey", Desc = "A new jersey." },
+local SHOP_TABS = {
+	{ Id = "Upgrades", Text = "Mejoras" },
+	{ Id = "Pets", Text = "Mascotas" },
+	{ Id = "Metas", Text = "Metas" },
+	{ Id = "Ropa", Text = "Ropa" },
+}
+local tabButtons = {}
+for i, t in ipairs(SHOP_TABS) do
+	tabButtons[t.Id] = button({ Text = t.Text, TextSize = 17, Position = UDim2.fromOffset(18 + (i - 1) * 146, 54), Size = UDim2.fromOffset(138, 36), Parent = shop })
+end
+-- Ropa sections: which shop list each shows, the buy kind, and a fallback description
+local WEAR = {
+	{ List = "Aprons", Title = "Mandiles", Kind = "Apron", Desc = "A fresh new apron." },
+	{ List = "Hats", Title = "Sombreros", Kind = "Hat", Desc = "A new hat." },
+	{ List = "Jerseys", Title = "Camisetas", Kind = "Jersey", Desc = "A new jersey." },
 }
 local list = new("ScrollingFrame", {
 	Position = UDim2.fromOffset(16, 100), Size = UDim2.new(1, -32, 1, -116), BackgroundTransparency = 1, ScrollBarThickness = 8,
 	CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, Parent = shop,
 }, { new("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }) })
 local shopData, shopTab = nil, "Upgrades"
+local renderShop
 
-local function renderShop()
+local function buy(kind, id)
+	local ok, msg, data = remote("ShopBuy"):InvokeServer(kind, id)
+	toast(msg, ok and "success" or "warn")
+	if data then
+		shopData = data
+		renderShop()
+	end
+end
+
+-- How many things on each tab you could act on right now (the tab badges).
+local function tabCounts()
+	local n = { Upgrades = 0, Pets = 0, Metas = 0, Ropa = 0 }
+	for _, u in ipairs(shopData.Upgrades) do
+		if not u.Owned and not u.Lock and shopData.Coins >= u.Cost then
+			n[u.Category == "Mascotas" and "Pets" or "Upgrades"] += 1
+		end
+	end
+	for _, p in ipairs(shopData.Pets) do
+		if not p.Owned and shopData.Level >= p.Level and shopData.Coins >= p.Cost then
+			n.Pets += 1
+		end
+	end
+	for _, m in ipairs(shopData.Metas) do
+		if m.Claimable then
+			n.Metas += 1
+		end
+	end
+	return n
+end
+
+renderShop = function()
 	for _, c in ipairs(list:GetChildren()) do
-		if c:IsA("Frame") then
+		if c:IsA("Frame") or c:IsA("TextLabel") then
 			c:Destroy()
 		end
 	end
@@ -934,83 +971,207 @@ local function renderShop()
 		return
 	end
 	shopCoins.Text = "💰 " .. shopData.Coins
-	tabUp.BackgroundColor3 = shopTab == "Upgrades" and T.red or T.gray
-	tabAp.BackgroundColor3 = shopTab == "Aprons" and T.red or T.gray
-	tabHat.BackgroundColor3 = shopTab == "Hats" and T.red or T.gray
-	tabJer.BackgroundColor3 = shopTab == "Jerseys" and T.red or T.gray
-	local wear = WEAR_TABS[shopTab]
-	local items = shopData[shopTab] or {}
-	for i, it in ipairs(items) do
-		local row = new("Frame", { Size = UDim2.new(1, -10, 0, 72), BackgroundColor3 = T.white, LayoutOrder = i, Parent = list }, { corner(12), stroke(T.sub, 1) })
+	local counts = tabCounts()
+	for _, t in ipairs(SHOP_TABS) do
+		local b = tabButtons[t.Id]
+		b.BackgroundColor3 = shopTab == t.Id and T.red or T.gray
+		b.Text = (counts[t.Id] or 0) > 0 and ("%s (%d)"):format(t.Text, counts[t.Id]) or t.Text
+	end
+	local order = 0
+	local function header(text, sub)
+		order += 1
+		label({
+			Text = sub and (text .. "  ·  <font size=\"13\" color=\"#7a6a5a\">" .. sub .. "</font>") or text, RichText = true,
+			Font = TITLE, TextSize = 20, Size = UDim2.new(1, -10, 0, 28), TextXAlignment = LEFT, LayoutOrder = order, Parent = list,
+		})
+	end
+	-- one row: swatch color (or nil), name, description, button text/color, click
+	local function row(it, swatch, desc, text, color, onClick, extra)
+		order += 1
+		local r = new("Frame", { Size = UDim2.new(1, -10, 0, 72), BackgroundColor3 = T.white, LayoutOrder = order, Parent = list }, { corner(12), stroke(T.sub, 1) })
 		local x = 12
-		if wear then
-			new("Frame", { Position = UDim2.fromOffset(12, 16), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = it.Color, Parent = row }, { corner(8), stroke(T.ink, 2) })
+		if swatch then
+			new("Frame", { Position = UDim2.fromOffset(12, 16), Size = UDim2.fromOffset(40, 40), BackgroundColor3 = swatch, Parent = r }, { corner(8), stroke(T.ink, 2) })
 			x = 64
 		end
-		label({ Text = it.Name, Font = TITLE, TextSize = 19, Position = UDim2.fromOffset(x, 8), Size = UDim2.new(1, -x - 150, 0, 24), TextXAlignment = LEFT, Parent = row })
+		label({ Text = it.Name, Font = TITLE, TextSize = 19, Position = UDim2.fromOffset(x, 8), Size = UDim2.new(1, -x - 150, 0, 24), TextXAlignment = LEFT, TextTruncate = Enum.TextTruncate.AtEnd, Parent = r })
 		label({
-			Text = it.Desc or (it.Cost == 0 and "Abuela's classic." or (wear and wear.Desc or "")), Font = BODY, TextSize = 13, TextColor3 = T.sub,
-			Position = UDim2.fromOffset(x, 33), Size = UDim2.new(1, -x - 150, 0, 34), TextXAlignment = LEFT, TextYAlignment = TOP, TextWrapped = true, Parent = row,
+			Text = desc, Font = BODY, TextSize = 13, TextColor3 = T.sub,
+			Position = UDim2.fromOffset(x, 33), Size = UDim2.new(1, -x - 150, 0, extra and 20 or 34), TextXAlignment = LEFT, TextYAlignment = TOP, TextWrapped = true, Parent = r,
 		})
-		local text, color, kind
-		if shopTab == "Upgrades" then
-			if it.Owned then
-				text, color = "✓ Tuyo", T.gray
-			elseif shopData.Level < it.Level then
-				text, color = "🔒 Nivel " .. it.Level, T.gray
-			else
-				text, color, kind = "💰 " .. it.Cost, shopData.Coins >= it.Cost and T.green or T.red, "Upgrade"
-			end
-		else
-			if it.Equipped then
-				text, color = "✓ Puesto", T.gray
-			elseif it.Owned then
-				text, color, kind = it.Id == "None" and "Quitármelo" or "Ponérmelo", T.teal, wear.Kind
-			elseif shopData.Level < it.Level then
-				text, color = "🔒 Nivel " .. it.Level, T.gray
-			else
-				text, color, kind = "💰 " .. it.Cost, shopData.Coins >= it.Cost and T.green or T.red, wear.Kind
-			end
+		if extra then
+			extra(r, x)
 		end
-		local b = button({ Text = text, TextSize = 17, BackgroundColor3 = color, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(130, 42), Parent = row })
-		if kind then
-			b.Activated:Connect(function()
-				local ok, msg, data = remote("ShopBuy"):InvokeServer(kind, it.Id)
-				toast(msg, ok and "success" or "warn")
-				if data then
-					shopData = data
-					renderShop()
-				end
-			end)
+		local b = button({ Text = text, TextSize = 17, BackgroundColor3 = color, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -12, 0.5, 0), Size = UDim2.fromOffset(130, 42), Parent = r })
+		if onClick then
+			b.Activated:Connect(onClick)
 		else
 			b.AutoButtonColor = false
 		end
 	end
+	local function upgradeRow(u)
+		local text, color, click
+		if u.Owned then
+			text, color = "✓ Tuyo", T.gray
+		elseif u.Lock then
+			text, color = "🔒 " .. u.Lock, T.gray
+		else
+			text, color = "💰 " .. u.Cost, shopData.Coins >= u.Cost and T.green or T.red
+			click = function()
+				buy("Upgrade", u.Id)
+			end
+		end
+		row(u, nil, u.Desc, text, color, click)
+	end
+	local function priceOrLock(it, kind)
+		if shopData.Level < it.Level then
+			return "🔒 Nivel " .. it.Level, T.gray, nil
+		end
+		return "💰 " .. it.Cost, shopData.Coins >= it.Cost and T.green or T.red, function()
+			buy(kind, it.Id)
+		end
+	end
+
+	if shopTab == "Upgrades" then
+		for _, cat in ipairs(shopData.Categories) do
+			if cat.Id ~= "Mascotas" then
+				header(cat.Name, cat.Desc)
+				for _, u in ipairs(shopData.Upgrades) do
+					if u.Category == cat.Id then
+						upgradeRow(u)
+					end
+				end
+			end
+		end
+	elseif shopTab == "Pets" then
+		header("🐾 Mascotas", ("Following you: %d / %d"):format(shopData.PetsOn, shopData.PetSlots))
+		for _, p in ipairs(shopData.Pets) do
+			local text, color, click
+			if p.Equipped then
+				text, color = "🏠 Guardar", T.teal
+				click = function()
+					buy("Pet", p.Id)
+				end
+			elseif p.Owned then
+				text, color = "🐾 Llevar", T.teal
+				click = function()
+					buy("Pet", p.Id)
+				end
+			else
+				text, color, click = priceOrLock(p, "Pet")
+			end
+			row(p, p.Color, p.Desc, text, color, click)
+		end
+		for _, u in ipairs(shopData.Upgrades) do
+			if u.Category == "Mascotas" then
+				upgradeRow(u)
+			end
+		end
+	elseif shopTab == "Metas" then
+		-- claimable first, then in progress, then finished
+		local sorted = table.clone(shopData.Metas)
+		local function rank(m)
+			return m.Claimable and 0 or (m.Goal and 1 or 2)
+		end
+		table.sort(sorted, function(a, b)
+			if rank(a) ~= rank(b) then
+				return rank(a) < rank(b)
+			end
+			return a.Name < b.Name
+		end)
+		header("🏆 Metas", "Finish goals, earn coins")
+		for _, m in ipairs(sorted) do
+			local text, color, click, desc
+			if not m.Goal then
+				text, color, desc = "✓ Completa", T.gray, ("%s · all %d done!"):format(m.Desc, m.Tiers)
+			else
+				desc = ("%s: %d / %d  ·  ⭐ %d/%d"):format(m.Desc, math.min(m.Value, m.Goal), m.Goal, m.Tier, m.Tiers)
+				if m.Claimable then
+					text, color = "Cobrar 💰" .. m.Reward, T.green
+					click = function()
+						buy("Meta", m.Id)
+					end
+				else
+					text, color = "💰 " .. m.Reward, T.gray
+				end
+			end
+			row(m, nil, desc, text, color, click, m.Goal and function(r, x)
+				local bar = new("Frame", { Position = UDim2.fromOffset(x, 56), Size = UDim2.new(1, -x - 150, 0, 8), BackgroundColor3 = Color3.fromRGB(232, 214, 192), Parent = r }, { corner(4) })
+				new("Frame", { Size = UDim2.fromScale(math.clamp(m.Value / m.Goal, 0, 1), 1), BackgroundColor3 = T.green, Parent = bar }, { corner(4) })
+			end)
+		end
+	else
+		for _, w in ipairs(WEAR) do
+			header(w.Title)
+			for _, it in ipairs(shopData[w.List] or {}) do
+				local text, color, click
+				if it.Equipped then
+					text, color = "✓ Puesto", T.gray
+				elseif it.Owned then
+					text, color = it.Id == "None" and "Quitármelo" or "Ponérmelo", T.teal
+					click = function()
+						buy(w.Kind, it.Id)
+					end
+				else
+					text, color, click = priceOrLock(it, w.Kind)
+				end
+				row(it, it.Color, it.Desc or (it.Cost == 0 and "Abuela's classic." or w.Desc), text, color, click)
+			end
+		end
+	end
 end
-tabUp.Activated:Connect(function()
-	shopTab = "Upgrades"
-	renderShop()
-end)
-tabAp.Activated:Connect(function()
-	shopTab = "Aprons"
-	renderShop()
-end)
-tabHat.Activated:Connect(function()
-	shopTab = "Hats"
-	renderShop()
-end)
-tabJer.Activated:Connect(function()
-	shopTab = "Jerseys"
-	renderShop()
-end)
+for _, t in ipairs(SHOP_TABS) do
+	tabButtons[t.Id].Activated:Connect(function()
+		shopTab = t.Id
+		renderShop()
+		list.CanvasPosition = Vector2.zero
+	end)
+end
 shopClose.Activated:Connect(function()
 	shop.Visible = false
 end)
 remote("OpenShop").OnClientEvent:Connect(function(data)
 	shopData = data
-	shopTab = "Upgrades"
+	-- open where there's something to do
+	local counts = tabCounts()
+	shopTab = counts.Metas > 0 and counts.Upgrades == 0 and counts.Pets == 0 and "Metas" or (counts.Upgrades == 0 and counts.Pets > 0 and "Pets" or "Upgrades")
 	shop.Visible = true
 	renderShop()
+	list.CanvasPosition = Vector2.zero
+end)
+
+-- HUD Tienda button: opens your shop from anywhere, with a badge when you can buy
+-- something or claim a meta.
+local shopBtn = button({ Text = "🛒 Tienda", TextSize = 20, BackgroundColor3 = T.green, Position = UDim2.fromOffset(12, 150), Size = UDim2.fromOffset(150, 46), Parent = gui })
+addScale(shopBtn)
+local badge = new("Frame", { AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(1, -4, 0, 4), Size = UDim2.fromOffset(28, 28), BackgroundColor3 = T.red, Visible = false, Parent = shopBtn }, { corner(14), stroke(T.white, 2) })
+local badgeLbl = label({ Text = "0", Font = TITLE, TextSize = 16, TextColor3 = T.white, Size = UDim2.fromScale(1, 1), Parent = badge })
+shopBtn.Activated:Connect(function()
+	if shop.Visible then
+		shop.Visible = false
+	else
+		remote("RequestShop"):FireServer()
+	end
+end)
+local function refreshBadge()
+	local n = (player:GetAttribute("ShopReady") or 0) + (player:GetAttribute("MetasReady") or 0)
+	badge.Visible = n > 0
+	badgeLbl.Text = n > 9 and "9+" or tostring(n)
+	shopBtn.Visible = player:GetAttribute("PlotIndex") ~= nil
+end
+player:GetAttributeChangedSignal("ShopReady"):Connect(refreshBadge)
+player:GetAttributeChangedSignal("MetasReady"):Connect(refreshBadge)
+player:GetAttributeChangedSignal("PlotIndex"):Connect(refreshBadge)
+refreshBadge()
+-- a little bounce whenever there's something new to buy
+local lastBadge = 0
+player:GetAttributeChangedSignal("ShopReady"):Connect(function()
+	local n = player:GetAttribute("ShopReady") or 0
+	if n > lastBadge then
+		badge.Size = UDim2.fromOffset(38, 38)
+		TweenService:Create(badge, TweenInfo.new(0.35, Enum.EasingStyle.Back), { Size = UDim2.fromOffset(28, 28) }):Play()
+	end
+	lastBadge = n
 end)
 
 ----------------------------------------------------------------------
@@ -1095,6 +1256,12 @@ remote("Effect").OnClientEvent:Connect(function(kind, data)
 		end
 		s ..= ("   +%d XP"):format(data.XP)
 		floatText(s, T.yellow, 30, 0.45)
+	elseif kind == "Bonus" then
+		local t = ("+%d 💰"):format(data.Coins)
+		if data.XP and data.XP > 0 then
+			t ..= ("   +%d XP"):format(data.XP)
+		end
+		floatText(t .. "  · " .. tostring(data.Text or ""), T.yellow, 28, 0.45)
 	elseif kind == "Graduated" then
 		confetti()
 		floatText("🌮 Chapter 2: Your First Food Stand", T.yellow, 38, 0.3)
@@ -1199,6 +1366,34 @@ RunService.Heartbeat:Connect(function()
 		wasInside = inside
 		for _, part in ipairs(fadeParts) do
 			part.LocalTransparencyModifier = inside and 0.85 or 0
+		end
+	end
+end)
+
+-- Pets: hop while you walk, bob gently when they fly. The server places each pet's
+-- target attachment (PetSlot_*) on your root; this client simulates your pets, so
+-- moving the target here moves them for everyone.
+RunService.Heartbeat:Connect(function()
+	local char = player.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then
+		return
+	end
+	local t = os.clock()
+	local moving = Vector3.new(root.AssemblyLinearVelocity.X, 0, root.AssemblyLinearVelocity.Z).Magnitude > 2
+	for _, a in ipairs(root:GetChildren()) do
+		local base = a:IsA("Attachment") and a:GetAttribute("BaseY")
+		if base then
+			local phase = #a.Name -- pets out of step with each other
+			local dy
+			if a:GetAttribute("Flies") then
+				dy = math.sin(t * 2.2 + phase) * 0.35
+			elseif moving then
+				dy = math.abs(math.sin(t * 9 + phase)) * 0.45
+			else
+				dy = 0
+			end
+			a.Position = Vector3.new(a.Position.X, base + dy, a.Position.Z)
 		end
 	end
 end)

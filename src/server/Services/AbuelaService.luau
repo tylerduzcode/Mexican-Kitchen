@@ -49,6 +49,15 @@ function A.GetChallenge(player)
 	return challenges[player]
 end
 
+-- Abuela's propina for lesson work (Config.LessonPay), so early dishes always pay.
+local function pay(player, p, text)
+	if p.XP > 0 then
+		S.ProgressionService.AddXP(player, p.XP)
+	end
+	S.ProgressionService.AddCoins(player, p.Coins)
+	S.Net.Fire("Effect", player, "Bonus", { Coins = p.Coins, XP = p.XP, Text = text })
+end
+
 ----------------------------------------------------------------------
 -- Abuela NPC
 ----------------------------------------------------------------------
@@ -230,20 +239,7 @@ function A.UpdateObjective(player)
 			text = prefix .. "talk to Abuela to take the test ⏱️"
 		end
 	else
-		local nextUp
-		for _, u in ipairs(Config.Upgrades) do
-			if not d.upgrades[u.Id] then
-				nextUp = u
-				break
-			end
-		end
-		if nextUp and d.level >= nextUp.Level then
-			text = ("Run your taco stand! Next upgrade: %s (%d 💰 at the Tienda)"):format(nextUp.Name, nextUp.Cost)
-		elseif nextUp then
-			text = ("Run your taco stand! Reach Level %d to unlock %s"):format(nextUp.Level, nextUp.Name)
-		else
-			text = "Your kitchen is fully upgraded. ¡Eres leyenda! Keep serving 🌮"
-		end
+		text = S.EconomyService.NextGoalText(d)
 	end
 	player:SetAttribute("Objective", text)
 	local plot = S.RestaurantService.GetOwnedPlot(player)
@@ -337,6 +333,10 @@ function A.Talk(player, plot)
 		local lines = {}
 		if dish and dish.Done and dish.Recipe == lesson.Recipe then
 			S.CookingService.TakeHand(player)
+			if d.tasted ~= lesson.Id then
+				d.tasted = lesson.Id
+				pay(player, Config.LessonPay.Taste, "Abuela's propina")
+			end
 			local ok, reason = checkDish(lesson, dish)
 			if ok then
 				table.insert(lines, "*mmm* ... ¡Qué rico! That tastes like home. 🥹")
@@ -361,6 +361,7 @@ function A.OnCooked(player, dish)
 		return
 	end
 	d.lessonPhase = "prove"
+	pay(player, Config.LessonPay.Practice, "Practice dish")
 	A.UpdateObjective(player)
 	A.Say(player, "¡Mira nomás! Bring it to me so I can taste it — then I'll give you a little test. 😉")
 end
@@ -405,6 +406,7 @@ function A.OnChallengeDish(player, dish)
 		return
 	end
 	c.Made += 1
+	pay(player, Config.LessonPay.TestDish, "Test dish")
 	if c.Made < c.Lesson.Count then
 		S.Net.Fire("ChallengeUpdate", player, {
 			State = "Active", Made = c.Made, Needed = c.Lesson.Count, EndsIn = c.EndAt - os.clock(),

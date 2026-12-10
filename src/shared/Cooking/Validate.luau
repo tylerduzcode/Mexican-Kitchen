@@ -253,4 +253,131 @@ function Validate.Run(ctx)
 	return errors
 end
 
+-- Progression data: upgrades, pets, metas and the customer types they unlock.
+-- Returns a list of error strings, like Run.
+local KNOWN_STATS = { served = true, cooked = true, perfect = true, critics = true, families = true, jar = true }
+local KNOWN_CALC = { upgrades = true, pets = true, level = true }
+local BONUS_FIELDS = { Coins = true, Tips = true, XP = true }
+
+function Validate.Progression(C, K)
+	local errors = {}
+	local function err(fmt, ...)
+		table.insert(errors, fmt:format(...))
+	end
+	local cats = {}
+	for _, c in ipairs(C.UpgradeCategories or {}) do
+		cats[c.Id] = true
+	end
+	local ups = {}
+	for i, u in ipairs(C.Upgrades or {}) do
+		local w = "Upgrade " .. tostring(u.Id or i)
+		if type(u.Id) ~= "string" then
+			err("Upgrade #%d has no Id", i)
+		elseif ups[u.Id] then
+			err("%s: Id used twice", w)
+		end
+		ups[u.Id or i] = u
+		if not cats[u.Category or ""] then
+			err("%s: unknown Category '%s'", w, tostring(u.Category))
+		end
+		if type(u.Name) ~= "string" or type(u.Desc) ~= "string" then
+			err("%s: needs Name and Desc", w)
+		end
+		if not isNum(u.Cost) or u.Cost < 0 or not isNum(u.Level) or u.Level < 1 then
+			err("%s: Cost must be >= 0 and Level >= 1", w)
+		end
+		for _, f in ipairs({ "Tips", "Patience", "Spawn" }) do
+			if u[f] ~= nil and (not isNum(u[f]) or u[f] <= 0 or u[f] > 1) then
+				err("%s: %s must be a fraction in (0, 1]", w, f)
+			end
+		end
+	end
+	for _, u in ipairs(C.Upgrades or {}) do
+		if u.Requires ~= nil then
+			local req = ups[u.Requires]
+			if not req then
+				err("Upgrade %s: Requires unknown upgrade '%s'", tostring(u.Id), tostring(u.Requires))
+			elseif req.Level > u.Level then
+				err("Upgrade %s: Requires %s, which unlocks at a higher level", tostring(u.Id), u.Requires)
+			end
+		end
+	end
+	for id in pairs(K.UpgradeEffects or {}) do
+		if not ups[id] then
+			err("Stations.UpgradeEffects: '%s' isn't an upgrade", tostring(id))
+		end
+	end
+	for id, fx in pairs(K.ExtraSlots or {}) do
+		if not ups[id] then
+			err("Stations.ExtraSlots: '%s' isn't an upgrade", tostring(id))
+		end
+		if not K.Stations[fx.Station or ""] then
+			err("Stations.ExtraSlots.%s: unknown station '%s'", tostring(id), tostring(fx.Station))
+		end
+	end
+	local pets = {}
+	for i, p in ipairs(C.Pets or {}) do
+		local w = "Pet " .. tostring(p.Id or i)
+		if type(p.Id) ~= "string" or pets[p.Id] then
+			err("%s: missing or duplicate Id", w)
+		end
+		pets[p.Id or i] = true
+		if not isNum(p.Cost) or p.Cost < 0 or not isNum(p.Level) or p.Level < 1 then
+			err("%s: Cost must be >= 0 and Level >= 1", w)
+		end
+		if typeof(p.Color) ~= "Color3" then
+			err("%s: needs a Color", w)
+		end
+		for f, v in pairs(p.Bonus or {}) do
+			if not BONUS_FIELDS[f] or not isNum(v) or v <= 0 then
+				err("%s: bad Bonus %s", w, tostring(f))
+			end
+		end
+	end
+	local metas = {}
+	for i, m in ipairs(C.Metas or {}) do
+		local w = "Meta " .. tostring(m.Id or i)
+		if type(m.Id) ~= "string" or metas[m.Id] then
+			err("%s: missing or duplicate Id", w)
+		end
+		metas[m.Id or i] = true
+		if m.Calc then
+			if not KNOWN_CALC[m.Calc] then
+				err("%s: unknown Calc '%s'", w, tostring(m.Calc))
+			end
+		elseif not (KNOWN_STATS[m.Stat or ""] or (C.Recipes and C.Recipes[m.Stat or ""])) then
+			err("%s: unknown Stat '%s'", w, tostring(m.Stat))
+		end
+		if type(m.Goals) ~= "table" or type(m.Rewards) ~= "table" or #m.Goals == 0 or #m.Goals ~= #m.Rewards then
+			err("%s: Goals and Rewards must be lists of the same length", w)
+		else
+			for t, g in ipairs(m.Goals) do
+				if not isNum(g) or g <= 0 or (t > 1 and g <= m.Goals[t - 1]) then
+					err("%s: Goals must go up", w)
+				end
+				if not isNum(m.Rewards[t]) or m.Rewards[t] <= 0 then
+					err("%s: Rewards must be > 0", w)
+				end
+			end
+			local cap = (m.Calc == "upgrades" and #(C.Upgrades or {})) or (m.Calc == "pets" and #(C.Pets or {})) or (m.Calc == "level" and C.MaxLevel)
+			if cap and m.Goals[#m.Goals] > cap then
+				err("%s: last goal %d can never be reached (max %d)", w, m.Goals[#m.Goals], cap)
+			end
+		end
+	end
+	for id, def in pairs(C.CustomerTypes or {}) do
+		if def.Requires and not ups[def.Requires] then
+			err("CustomerTypes.%s: Requires unknown upgrade '%s'", id, tostring(def.Requires))
+		end
+	end
+	for _, k in ipairs({ "Practice", "Taste", "TestDish" }) do
+		local p = (C.LessonPay or {})[k]
+		if type(p) ~= "table" or not isNum(p.Coins) or not isNum(p.XP) then
+			err("LessonPay.%s needs Coins and XP", k)
+		end
+	end
+	table.sort(errors)
+	return errors
+end
+
 return Validate

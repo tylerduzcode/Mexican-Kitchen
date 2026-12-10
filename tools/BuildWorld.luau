@@ -145,16 +145,18 @@ local function buildPlot(i, base)
 
 	-- Adobe fence with a gate toward the plaza
 	local fence = folder(m, "Fence")
+	-- Side walls fit between the front and back walls, and so do their caps, so no
+	-- two pieces share a face at the corners (shared faces flicker: z-fighting).
 	local walls = {
-		{ Vector3.new(27, 3.5, 1), L(-18.5, 2.15, -31.5) },
-		{ Vector3.new(27, 3.5, 1), L(18.5, 2.15, -31.5) },
-		{ Vector3.new(1, 3.5, 64), L(-31.5, 2.15, 0) },
-		{ Vector3.new(1, 3.5, 64), L(31.5, 2.15, 0) },
-		{ Vector3.new(62, 3.5, 1), L(0, 2.15, 31.5) },
+		{ Vector3.new(27, 3.5, 1), L(-18.5, 2.15, -31.5), Vector3.new(27.3, 0.4, 1.3) },
+		{ Vector3.new(27, 3.5, 1), L(18.5, 2.15, -31.5), Vector3.new(27.3, 0.4, 1.3) },
+		{ Vector3.new(1, 3.5, 62), L(-31.5, 2.15, 0), Vector3.new(1.3, 0.4, 61.7) },
+		{ Vector3.new(1, 3.5, 62), L(31.5, 2.15, 0), Vector3.new(1.3, 0.4, 61.7) },
+		{ Vector3.new(64, 3.5, 1), L(0, 2.15, 31.5), Vector3.new(64.3, 0.4, 1.3) },
 	}
 	for _, f in ipairs(walls) do
 		part(fence, "Wall", f[1], f[2], C.adobe, SM.Plaster)
-		part(fence, "Cap", f[1] + Vector3.new(0.3, -3.1, 0.3), f[2] * CFrame.new(0, 1.95, 0), wallC, SM.Plaster)
+		part(fence, "Cap", f[3], f[2] * CFrame.new(0, 1.95, 0), wallC, SM.Plaster)
 	end
 	part(m, "GatePillar", Vector3.new(1.6, 9, 1.6), L(-5.3, 4.9, -31.5), wallC, SM.Plaster)
 	part(m, "GatePillar", Vector3.new(1.6, 9, 1.6), L(5.3, 4.9, -31.5), wallC, SM.Plaster)
@@ -167,15 +169,16 @@ local function buildPlot(i, base)
 	-- Abuela's house (back of the plot). You start inside it.
 	local house = folder(m, "House")
 	part(house, "BackWall", Vector3.new(44, 13, 1), L(0, 6.9, 30.5), wallC, SM.Plaster)
-	part(house, "SideWall", Vector3.new(1, 13, 14), L(-21.5, 6.9, 24), wallC, SM.Plaster)
-	part(house, "SideWall", Vector3.new(1, 13, 14), L(21.5, 6.9, 24), wallC, SM.Plaster)
+	-- side walls sit between the front and back walls (no shared faces at the corners)
+	part(house, "SideWall", Vector3.new(1, 13, 12.5), L(-21.5, 6.9, 23.75), wallC, SM.Plaster)
+	part(house, "SideWall", Vector3.new(1, 13, 12.5), L(21.5, 6.9, 23.75), wallC, SM.Plaster)
 	part(house, "FrontWall", Vector3.new(19, 13, 1), L(-12.5, 6.9, 17), wallC, SM.Plaster)
 	part(house, "FrontWall", Vector3.new(19, 13, 1), L(12.5, 6.9, 17), wallC, SM.Plaster)
 	part(house, "Lintel", Vector3.new(6, 4, 1), L(0, 11.4, 17), wallC, SM.Plaster)
 	part(house, "Floor", Vector3.new(42, 0.1, 13), L(0, 0.45, 24), C.tileLight, SM.Slate)
 	local roof = part(house, "Roof", Vector3.new(46, 0.8, 16), L(0, 13.8, 24), C.roof, SM.Slate, { CanQuery = false })
 	roof:SetAttribute("FadeInside", true)
-	local parapet = part(house, "Parapet", Vector3.new(46, 1, 0.6), L(0, 14.6, 16.3), wallC, SM.Plaster, { CanQuery = false })
+	local parapet = part(house, "Parapet", Vector3.new(46.2, 1, 0.7), L(0, 14.6, 16.25), wallC, SM.Plaster, { CanQuery = false })
 	parapet:SetAttribute("FadeInside", true)
 	part(house, "TalaveraBand", Vector3.new(44, 0.8, 0.15), L(0, 12.8, 16.42), C.talavera, SM.SmoothPlastic, { CanCollide = false })
 	local houseSign = part(house, "HouseSign", Vector3.new(8, 1.6, 0.2), L(0, 10.9, 16.35), C.white, SM.Wood, { CanCollide = false })
@@ -573,9 +576,11 @@ local function buildCity()
 	end
 
 	local function sprawlBlock(parent, c)
-		for _ = 1, 3 do
-			local w, d, h = rng:NextInteger(26, 44), rng:NextInteger(26, 44), rng:NextInteger(10, 26)
-			local pos = c + Vector3.new(rng:NextInteger(-HALF + 22, HALF - 22), 0.2 + h / 2, rng:NextInteger(-HALF + 22, HALF - 22))
+		for k = 1, 3 do
+			-- a different small fraction per house, so overlapping houses never share a
+			-- wall or roof plane (z-fighting)
+			local w, d, h = rng:NextInteger(26, 44) + k * 0.03, rng:NextInteger(26, 44) + k * 0.03, rng:NextInteger(10, 26) + k * 0.07
+			local pos = c + Vector3.new(rng:NextInteger(-HALF + 22, HALF - 22) + k * 0.13, 0.2 + h / 2, rng:NextInteger(-HALF + 22, HALF - 22) + k * 0.17)
 			part(parent, "Casa", Vector3.new(w, h, d), CFrame.new(pos), pickOne(FACADES), SM.Plaster)
 		end
 	end
@@ -583,8 +588,9 @@ local function buildCity()
 	local function park(parent, c, name)
 		local m = group(parent, name)
 		part(m, "Lawn", Vector3.new(HALF * 2, 0.3, HALF * 2), CFrame.new(c + Vector3.new(0, 0.65, 0)), Color3.fromRGB(96, 150, 72), SM.Grass)
-		part(m, "Path", Vector3.new(8, 0.32, HALF * 2), CFrame.new(c + Vector3.new(0, 0.66, 0)), Color3.fromRGB(214, 196, 160), SM.Sand)
-		part(m, "Path", Vector3.new(HALF * 2, 0.32, 8), CFrame.new(c + Vector3.new(0, 0.66, 0)), Color3.fromRGB(214, 196, 160), SM.Sand)
+		-- paths stop just short of the lawn edge and differ in height (no shared faces)
+		part(m, "Path", Vector3.new(8, 0.32, HALF * 2 - 0.1), CFrame.new(c + Vector3.new(0, 0.66, 0)), Color3.fromRGB(214, 196, 160), SM.Sand)
+		part(m, "Path", Vector3.new(HALF * 2 - 0.1, 0.36, 8), CFrame.new(c + Vector3.new(0, 0.66, 0)), Color3.fromRGB(214, 196, 160), SM.Sand)
 		for _, o in ipairs({ { 16, 30 }, { -16, 30 }, { 16, -30 }, { -16, -30 }, { 30, 16 }, { -30, 16 }, { 30, -16 }, { -30, -16 }, { 30, 30 }, { -30, 30 }, { 30, -30 }, { -30, -30 } }) do
 			jacaranda(m, c + Vector3.new(o[1], 0.8, o[2]), 1.2)
 		end
@@ -688,13 +694,13 @@ local function buildCity()
 			ball(m, "BellTop", 10, cf * CFrame.new(x, 63, -34), STONE, SM.Limestone)
 			cyl(m, "Lantern", 3, 2.6, cf * CFrame.new(x, 68.5, -34), light, SM.Limestone)
 			part(m, "Cross", Vector3.new(0.5, 4, 0.5), cf * CFrame.new(x, 72, -34), GOLD, SM.Foil)
-			part(m, "Cross", Vector3.new(2.4, 0.5, 0.5), cf * CFrame.new(x, 72.6, -34), GOLD, SM.Foil)
+			part(m, "Cross", Vector3.new(2.4, 0.5, 0.6), cf * CFrame.new(x, 72.6, -34), GOLD, SM.Foil)
 		end
 		cyl(m, "Drum", 8, 18, cf * CFrame.new(0, 34, 20), light, SM.Limestone)
 		ball(m, "Dome", 18, cf * CFrame.new(0, 38, 20), Color3.fromRGB(200, 170, 120), SM.Slate)
 		cyl(m, "DomeLantern", 4, 4, cf * CFrame.new(0, 48.5, 20), light, SM.Limestone)
 		part(m, "Cross", Vector3.new(0.5, 4, 0.5), cf * CFrame.new(0, 52.5, 20), GOLD, SM.Foil)
-		part(m, "Cross", Vector3.new(2.4, 0.5, 0.5), cf * CFrame.new(0, 53.1, 20), GOLD, SM.Foil)
+		part(m, "Cross", Vector3.new(2.4, 0.5, 0.6), cf * CFrame.new(0, 53.1, 20), GOLD, SM.Foil)
 		for _, x in ipairs({ -22, 22 }) do -- atrium railings, with a gap for the doors
 			part(m, "AtriumFence", Vector3.new(28, 3, 0.8), cf * CFrame.new(x, 1.5, -49), Color3.fromRGB(40, 40, 40), SM.Metal)
 		end
@@ -722,7 +728,7 @@ local function buildCity()
 			end
 		end
 		part(m, "MainPortal", Vector3.new(9, 11, 0.4), cf * CFrame.new(0, 6, -20.3), C.darkwood, SM.Wood)
-		part(m, "Balcony", Vector3.new(12, 0.6, 2.4), cf * CFrame.new(0, 12, -21.2), Color3.fromRGB(30, 30, 30), SM.Metal)
+		part(m, "Balcony", Vector3.new(12, 0.6, 2.4), cf * CFrame.new(0, 11.95, -21.2), Color3.fromRGB(30, 30, 30), SM.Metal) -- not level with a window edge
 		part(m, "BellTower", Vector3.new(7, 9, 7), cf * CFrame.new(0, h + 5.5, -14), Color3.fromRGB(215, 200, 175), SM.Limestone)
 		ball(m, "Bell", 3, cf * CFrame.new(0, h + 6, -17.6), GOLD, SM.Foil)
 		cyl(m, "Flagpole", 14, 0.5, cf * CFrame.new(0, h + 17, -14), Color3.fromRGB(220, 220, 225), SM.Metal)

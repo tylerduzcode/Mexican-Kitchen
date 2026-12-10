@@ -3,7 +3,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local EVENTS = {
 	"Notify", "OpenStation", "CloseStation", "CookCancel", "Discard", "Dialogue", "AbuelaAction",
-	"ChallengeUpdate", "OpenShop", "CrewRequest", "CrewAnswer", "LeaveCrew", "Effect", "SetCookMode",
+	"ChallengeUpdate", "OpenShop", "CrewRequest", "CrewAnswer", "LeaveCrew", "Effect", "SetCookMode", "RequestShop",
 }
 local FUNCTIONS = { "CookAction", "CookStage", "ShopBuy" }
 

@@ -43,8 +43,14 @@ K.Kinds = { Skill = true, Order = true, Quick = true, Background = true }
 -- Upgrades that change a minigame's parameters. Auto-completing a stage with an
 -- upgrade is set on the stage itself (AutoWith = "TortillaPress").
 K.UpgradeEffects = {
+	Espatula = { Minigame = "Timing", Width = 1.1 },
 	BetterGrill = { Minigame = "Timing", Width = 1.4, Speed = 0.85 },
 	Vitrolero = { Minigame = "Pour", Width = 1.6, Rate = 1.3 },
+}
+
+-- Upgrades that add a slot to every station of a type (Config.Upgrades).
+K.ExtraSlots = {
+	ComalExtra = { Station = "Grill", Slots = 1 },
 }
 
 return K

@@ -1,6 +1,7 @@
 -- RestaurantService: plot ownership, unlock visuals, spawning players at home, aprons.
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage:WaitForChild("AbuelaShared"):WaitForChild("Config"))
+local Decor = require(script.Parent:WaitForChild("Decor"))
 
 local R = {}
 local S
@@ -21,7 +22,7 @@ local function setVisible(container, on)
 			d.Transparency = on and d:GetAttribute("OrigT") or 1
 			d.CanCollide = on and d:GetAttribute("OrigC") or false
 			d.CanQuery = on and d:GetAttribute("OrigQ") or false
-		elseif d:IsA("SurfaceGui") or d:IsA("BillboardGui") or d:IsA("ProximityPrompt") then
+		elseif d:IsA("SurfaceGui") or d:IsA("BillboardGui") or d:IsA("ProximityPrompt") or d:IsA("Light") then
 			d.Enabled = on
 		end
 	end
@@ -32,12 +33,14 @@ function R.Init(registry)
 	S = registry
 	for _, m in ipairs(workspace:WaitForChild("Plots"):GetChildren()) do
 		local i = m:GetAttribute("Index")
-		Plots[i] = { Index = i, Model = m, Owner = nil, Crew = {}, Customers = {}, NextSpawn = 0 }
+		Plots[i] = { Index = i, Model = m, Owner = nil, Crew = {}, Customers = {}, NextSpawn = 0, Jar = 0 }
+		Decor.Build(Plots[i])
 		R.ApplyUnlocks(Plots[i])
 		R.SetSign(Plots[i], nil)
 	end
 end
 
+-- key: "Stand", an upgrade Id, or several joined with "+" (all must be unlocked).
 function R.IsUnlocked(plot, key)
 	if not plot or not plot.Owner then
 		return false
@@ -46,10 +49,16 @@ function R.IsUnlocked(plot, key)
 	if not data then
 		return false
 	end
-	if key == "Stand" then
-		return data.graduated == true
+	for k in string.gmatch(key, "[^+]+") do
+		if k == "Stand" then
+			if data.graduated ~= true then
+				return false
+			end
+		elseif data.upgrades[k] ~= true then
+			return false
+		end
 	end
-	return data.upgrades[key] == true
+	return true
 end
 
 function R.ApplyUnlocks(plot)
@@ -59,6 +68,9 @@ function R.ApplyUnlocks(plot)
 			setVisible(d, R.IsUnlocked(plot, key))
 		end
 	end
+	Decor.Apply(plot, S, function(key)
+		return R.IsUnlocked(plot, key)
+	end)
 end
 
 function R.SetSign(plot, player)
@@ -105,6 +117,7 @@ function R.Release(player)
 	S.MultiplayerService.Disband(plot)
 	S.AbuelaService.RemoveAbuela(plot)
 	plot.Owner = nil
+	plot.Jar = 0
 	ownerPlot[player] = nil
 	plot.Model:SetAttribute("OwnerId", nil)
 	plot.Model:SetAttribute("OwnerName", nil)
@@ -124,14 +137,33 @@ function R.IncomeMultiplier(plot)
 	return 1 + (R.IsUnlocked(plot, "Stand") and Config.StandBonus or 0)
 end
 
-function R.TipBonus(plot)
+-- Sum of one bonus field (Tips / Patience / Spawn) over the owner's upgrades.
+local function upgradeBonus(plot, field)
+	local data = plot and plot.Owner and S.DataService.Get(plot.Owner)
+	if not data then
+		return 0
+	end
 	local bonus = 0
-	for _, k in ipairs({ "PapelPicado", "Macetas" }) do
-		if R.IsUnlocked(plot, k) then
-			bonus += Config.DecorTipBonus
+	for _, u in ipairs(Config.Upgrades) do
+		if u[field] and data.upgrades[u.Id] then
+			bonus += u[field]
 		end
 	end
 	return bonus
+end
+
+function R.TipBonus(plot)
+	return upgradeBonus(plot, "Tips")
+end
+
+-- Customers wait this much longer (fraction).
+function R.PatienceBonus(plot)
+	return upgradeBonus(plot, "Patience")
+end
+
+-- Multiplier on the time between customers (lower = they come faster).
+function R.SpawnMultiplier(plot)
+	return math.max(0.5, 1 - upgradeBonus(plot, "Spawn"))
 end
 
 function R.TeleportToPlot(player, plot)

@@ -180,9 +180,27 @@ local function destroyDish(dish)
 	dishes[dish.Id] = nil
 end
 
+-- Slots in use at a station: its base count plus upgrades (Stations.ExtraSlots).
+-- Every station is built with room for the upgrades; capacity decides how many count.
+local function capacity(station)
+	local info = stations[station]
+	local def = Kitchen.Stations[info.Type]
+	local n = def and def.Slots or 1
+	local data = info.Plot.Owner and S.DataService.Get(info.Plot.Owner)
+	if data then
+		for up, fx in pairs(Kitchen.ExtraSlots) do
+			if fx.Station == info.Type and data.upgrades[up] then
+				n += fx.Slots
+			end
+		end
+	end
+	return math.min(n, #info.Slots)
+end
+
 local function freeSlot(station)
-	for i, d in ipairs(stations[station].Slots) do
-		if not d then
+	local slots = stations[station].Slots
+	for i = 1, capacity(station) do
+		if not slots[i] then
 			return i
 		end
 	end
@@ -366,6 +384,10 @@ local function complete(player, s, dish)
 		if not dish.Ruined and not dish.Practice and dish.Quality >= Mastery.SuccessQuality then
 			myData.mastery[dish.Recipe] = (myData.mastery[dish.Recipe] or 0) + 1
 		end
+		if not dish.Ruined and not dish.Practice and dish.Quality >= 90 then
+			myData.stats.perfect += 1
+		end
+		S.ProgressionService.Refresh(player) -- metas may be ready to claim
 	end
 	endSession(player)
 	local result = { ok = true, Next = "done", Quality = dish.Quality, Ruined = dish.Ruined, Mistakes = mistakeSummary(dish) }
@@ -766,6 +788,9 @@ local function validateRecipes()
 		Pantry = Pantry,
 		Models = DishModels.Keys,
 	})
+	for _, e in ipairs(Validate.Progression(Config, Kitchen)) do
+		table.insert(errors, e)
+	end
 	-- every station a recipe uses must exist in the kitchens
 	local built = {}
 	for _, info in pairs(stations) do
@@ -807,7 +832,13 @@ function CS.Init(registry)
 				pr.Enabled = isStationUnlocked(d)
 				pr.Parent = d
 				local slots = {}
-				for i = 1, def and def.Slots or 1 do
+				local room = def and def.Slots or 1
+				for _, fx in pairs(Kitchen.ExtraSlots) do
+					if fx.Station == t then
+						room += fx.Slots
+					end
+				end
+				for i = 1, room do
 					slots[i] = false
 				end
 				stations[d] = { Plot = plot, Type = t, Slots = slots, Visuals = {} }

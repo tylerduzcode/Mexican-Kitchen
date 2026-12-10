@@ -5,7 +5,7 @@ local Players = game:GetService("Players")
 local servicesFolder = script.Parent:WaitForChild("Services")
 local ORDER = {
 	"Net", "DataService", "NPC", "ProgressionService", "RestaurantService", "EconomyService",
-	"CookingService", "CustomerService", "MultiplayerService", "AbuelaService",
+	"CookingService", "CustomerService", "MultiplayerService", "AbuelaService", "PetService",
 }
 
 local S = {}
@@ -32,6 +32,7 @@ local function onCharacter(player, char)
 		S.RestaurantService.TeleportToPlot(player, plot)
 	end
 	S.RestaurantService.ApplyApron(player)
+	S.PetService.Apply(player)
 	if hum then
 		hum.Died:Connect(function()
 			S.CookingService.OnDeath(player)
@@ -67,6 +68,7 @@ Players.PlayerRemoving:Connect(function(player)
 	S.MultiplayerService.OnPlayerRemoving(player)
 	S.AbuelaService.OnPlayerRemoving(player)
 	S.EconomyService.OnPlayerRemoving(player)
+	S.PetService.OnPlayerRemoving(player)
 	S.RestaurantService.Release(player)
 	S.DataService.Release(player)
 end)
