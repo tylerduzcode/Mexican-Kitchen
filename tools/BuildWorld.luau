@@ -394,6 +394,10 @@ end
 local function buildCity()
 	local City = Instance.new("Model")
 	City.Name = "City"
+	-- Streaming is on, so without this a client only loads the city near the
+	-- player and the rest of the map looks empty. Persistent: the whole city,
+	-- outskirts and mountains are sent once at join and never unloaded.
+	City.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	City.Parent = workspace
 	local rng = Random.new(1325) -- fixed seed: the same city on every rebuild
 
@@ -770,7 +774,7 @@ local function buildCity()
 	end
 
 	local function volcano(parent, name, pos, radius, height, snow)
-		local layers = 10
+		local layers = 18 -- more, thinner layers: smoother slopes
 		for k = 0, layers - 1 do
 			local t = k / layers
 			local r = radius * (1 - t * 0.92)
@@ -873,13 +877,100 @@ local function buildCity()
 	end
 
 	-- The Valley of Mexico is ringed by mountains; the volcanoes rise to the southeast.
+	-- Kept within ~1000-1250 studs of the centre so they stay inside the client's
+	-- draw distance even on low graphics settings.
+	local MOUNTAINS = {
+		{ "Popocatepetl", Vector3.new(1230, -60, 1560), 760, 520, 0.3 },
+		{ "Iztaccihuatl", Vector3.new(330, -61.3, 1890), 820, 380, 0.25 },
+		{ "Ajusco", Vector3.new(-1230, -60, 1400), 650, 260, 0 },
+		{ "SierraDeGuadalupe", Vector3.new(0, -60, -1780), 700, 180, 0 },
+		{ "SierraOeste", Vector3.new(-1600, -60, -420), 600, 220, 0 },
+		{ "SierraEste", Vector3.new(1600, -60, -340), 600, 200, 0 },
+	}
 	local scenery = group(City, "Mountains")
-	volcano(scenery, "Popocatepetl", Vector3.new(1500, -60, 1900), 760, 520, 0.3)
-	volcano(scenery, "Iztaccihuatl", Vector3.new(400, -60, 2300), 820, 380, 0.25)
-	volcano(scenery, "Ajusco", Vector3.new(-1500, -60, 1700), 650, 260, 0)
-	volcano(scenery, "SierraDeGuadalupe", Vector3.new(0, -60, -2000), 700, 180, 0)
-	volcano(scenery, "SierraOeste", Vector3.new(-1900, -60, -500), 600, 220, 0)
-	volcano(scenery, "SierraEste", Vector3.new(1900, -60, -400), 600, 200, 0)
+	for _, mt in ipairs(MOUNTAINS) do
+		volcano(scenery, mt[1], mt[2], mt[3], mt[4], mt[5])
+	end
+
+	------------------------------------------------------------------
+	-- Outskirts: the land between the city and the mountains, so the map
+	-- never just stops. Ground all the way out, the Periférico ring road,
+	-- then colonias (dense, colourful one- and two-storey houses with water
+	-- tanks on the roofs) and scattered trees up to the foot of the mountains.
+	------------------------------------------------------------------
+	local GROUND = Color3.fromRGB(140, 132, 96)
+	local land = group(City, "Land")
+	-- 8 tiles of 2048 around the 2048 baseplate: ground out to ±3072, past every
+	-- mountain. Tops at y = 0 like the baseplate; tiles only touch edge to edge.
+	for ti = -1, 1 do
+		for tj = -1, 1 do
+			if ti ~= 0 or tj ~= 0 then
+				part(land, "Ground", Vector3.new(2048, 16, 2048), CFrame.new(ti * 2048, -8, tj * 2048), GROUND, SM.Ground)
+			end
+		end
+	end
+
+	-- Periférico: a ring road just outside the city's last blocks.
+	local ROAD_IN, ROAD_OUT = 906, 946
+	local mid, width = (ROAD_IN + ROAD_OUT) / 2, ROAD_OUT - ROAD_IN
+	local ring = group(City, "Periferico")
+	for _, sgn in ipairs({ -1, 1 }) do
+		-- north/south pieces run the full width; east/west fit between them
+		part(ring, "Asphalt", Vector3.new(ROAD_OUT * 2, 0.2, width), CFrame.new(0, 0.1, sgn * mid), Color3.fromRGB(62, 62, 66), SM.Asphalt)
+		part(ring, "Asphalt", Vector3.new(width, 0.2, ROAD_IN * 2), CFrame.new(sgn * mid, 0.1, 0), Color3.fromRGB(62, 62, 66), SM.Asphalt)
+		part(ring, "LaneLine", Vector3.new(ROAD_OUT * 2 - 4, 0.05, 0.4), CFrame.new(0, 0.225, sgn * mid), Color3.fromRGB(240, 200, 60), SM.SmoothPlastic, { CanCollide = false })
+		part(ring, "LaneLine", Vector3.new(0.4, 0.05, ROAD_IN * 2 - 4), CFrame.new(sgn * mid, 0.225, 0), Color3.fromRGB(240, 200, 60), SM.SmoothPlastic, { CanCollide = false })
+	end
+	task.wait()
+
+	local function inMountain(x, z, margin)
+		for _, mt in ipairs(MOUNTAINS) do
+			local c = mt[2]
+			if (Vector2.new(x, z) - Vector2.new(c.X, c.Z)).Magnitude < mt[3] + margin then
+				return true
+			end
+		end
+		return false
+	end
+
+	-- Colonias on a grid of 44-stud lots. Every 4th row and column is a street
+	-- (left as bare ground), houses never cross their lot, so no two overlap.
+	local colonias = group(City, "Colonias")
+	local CELL, START, LIMIT = 44, ROAD_OUT + 14, 2050
+	local n = math.floor(LIMIT / CELL)
+	local TREE = Color3.fromRGB(86, 122, 64)
+	for gx = -n, n do
+		for gz = -n, n do
+			local x, z = gx * CELL, gz * CELL
+			local edge = math.max(math.abs(x), math.abs(z))
+			if edge - CELL / 2 >= START and edge <= LIMIT and not inMountain(x, z, 30) then
+				local street = gx % 4 == 0 or gz % 4 == 0
+				local far = (edge - START) / (LIMIT - START) -- 0 next to the city, 1 at the edge
+				if street then
+					if rng:NextNumber() < 0.08 then
+						cyl(colonias, "Trunk", 6, 1, CFrame.new(x, 3, z), Color3.fromRGB(95, 70, 50), SM.Wood)
+						ball(colonias, "Canopy", 9, CFrame.new(x, 8, z), TREE, SM.Grass)
+					end
+				elseif rng:NextNumber() < 0.95 - far * 0.25 then
+					local w, d = rng:NextInteger(24, 38), rng:NextInteger(24, 38)
+					local h = rng:NextInteger(6, far < 0.4 and 18 or 12)
+					local ox = rng:NextNumber(-1, 1) * (CELL - 4 - w) / 2
+					local oz = rng:NextNumber(-1, 1) * (CELL - 4 - d) / 2
+					local pos = Vector3.new(x + ox, h / 2 - 0.5, z + oz) -- sunk 0.5 into the ground
+					part(colonias, "Casa", Vector3.new(w, h, d), CFrame.new(pos), pickOne(FACADES), SM.Plaster)
+					if rng:NextNumber() < 0.22 then
+						cyl(colonias, "Tinaco", 3, 3, CFrame.new(pos + Vector3.new(w / 2 - 3, h / 2 + 1.5, d / 2 - 3)), Color3.fromRGB(25, 25, 28), SM.Plastic)
+					end
+				elseif rng:NextNumber() < 0.5 then
+					cyl(colonias, "Trunk", 6, 1, CFrame.new(x, 3, z), Color3.fromRGB(95, 70, 50), SM.Wood)
+					ball(colonias, "Canopy", 10, CFrame.new(x, 8.5, z), TREE, SM.Grass)
+				end
+			end
+		end
+		if gx % 4 == 0 then
+			task.wait()
+		end
+	end
 end
 
 for k, slot in ipairs(PLOT_SLOTS) do
@@ -911,7 +1002,7 @@ Lighting.Brightness = 2.4
 Lighting.OutdoorAmbient = Color3.fromRGB(150, 130, 120)
 Lighting.Ambient = Color3.fromRGB(90, 80, 80)
 local atm = Lighting:FindFirstChildOfClass("Atmosphere") or Instance.new("Atmosphere")
-atm.Density = 0.3
+atm.Density = 0.36 -- a little smog: the far edge fades out instead of ending
 atm.Color = Color3.fromRGB(255, 225, 190)
 atm.Decay = Color3.fromRGB(200, 150, 120)
 atm.Haze = 1.4

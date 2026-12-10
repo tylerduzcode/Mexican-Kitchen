@@ -58,7 +58,10 @@ computes every reward and purchase.
 ## Setup
 
 1. Open the place in Studio and run `tools/BuildWorld.luau` in the command bar (it rebuilds
-   `Workspace.Plots` and `Workspace.City`, a Mexico City–inspired downtown).
+   `Workspace.Plots` and `Workspace.City`: a Mexico City–inspired downtown, the Periférico ring
+   road, colonias out to the mountains, and the volcanoes). `City` is set to
+   `ModelStreamingMode = Persistent`, because with streaming on, clients would otherwise only
+   load the blocks near the player and the rest of the map would look empty.
 2. Sync the scripts with Rojo (see below).
 3. For saving to work in Studio: **Game Settings → Security → Enable Studio Access to API Services**.
 4. Press Play.
